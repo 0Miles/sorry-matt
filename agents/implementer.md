@@ -64,7 +64,9 @@ ticket's code carries over; its spawn file, acceptance criteria and report no lo
   "Failures only"; when it is none, or the file's "Targeted checks" reads `none`, find the commands yourself from
   the manifest and the CI configuration and report the source as `self-found`.
 - **Every test command goes through the test runner** of your spawn file: copy it and put your test command after
-  `--` (add `--log <file>` to choose where its output goes); it adds the time limit itself, so add no `timeout` of
+  `--` as you would type it, quotes included: each word reaches the test as one argument, so
+  `--test-name-pattern="a b"` stays one; a command line with `&&`, pipes or redirects goes after `--` as one quoted
+  argument (add `--log <file>` before `--` to choose where its output goes); it adds the time limit itself, so add no `timeout` of
   your own. Read its JSON: `result` `pass` is green; `fail` is red, an assertion failure included, with the test's
   own exit code; `timeout` (exit 124) means the test ran past its limit, was killed with its whole process tree and
   written into the status record as "test timeout, skipped": it has no result, it is neither red nor stuck, and you

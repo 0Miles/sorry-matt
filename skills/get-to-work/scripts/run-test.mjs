@@ -15,8 +15,12 @@
 //   node run-test.mjs summary --record <test record>
 //
 // run
-//   <command…>  everything after `--`, joined with spaces: one shell command line, run in --worktree like any
-//               command the agent would type (`node --test scripts/x.test.mjs`).
+//   <command…>  everything after `--`, run in --worktree through the shell (`commandLine`, #242 F4): the test command
+//               as its words (`-- node --test --test-name-pattern="a b" scripts/x.test.mjs`) — the agent's own shell
+//               has split and unquoted them, so each word is quoted for the shell that runs it (cmd.exe on Windows,
+//               POSIX sh elsewhere; or the --shell given: a POSIX shell, cmd or PowerShell) and reaches the test as
+//               one argument, spaces and quotes included — or one word that is the whole command line, run as it is
+//               (`-- "npm test && npm run lint"`). The record's `command` is the line that ran.
 //   --worktree  where the command runs; its `git rev-parse HEAD` is the SHA the run is recorded at (null when it has
 //               none).
 //   --record    the ticket's test record, a JSON-lines file, one line appended per run (its directory is made):
@@ -281,7 +285,45 @@ function parseArgs(argv) {
     if (i + 1 >= head.length) throw new UsageError(`${a} needs a value`);
     flags[name] = head[(i += 1)];
   }
-  return { flags, command: dash < 0 ? null : argv.slice(dash + 1).join(' ').trim() };
+  return { flags, words: dash < 0 ? null : argv.slice(dash + 1) };
+}
+
+/** The quoting the shell `shell` (spawn's value: a name, or the platform's default) reads: posix, cmd or powershell. */
+function quoting(shell) {
+  if (typeof shell !== 'string') return process.platform === 'win32' ? 'cmd' : 'posix';
+  const name = shell.replace(/\\/g, '/').split('/').pop().toLowerCase().replace(/\.exe$/, '');
+  return name === 'cmd' ? 'cmd' : name === 'powershell' || name === 'pwsh' ? 'powershell' : 'posix';
+}
+
+/** `word` as one argument for that shell: as it is when nothing in it is special, else quoted. */
+function quoteWord(word, style) {
+  if (word !== '' && /^[A-Za-z0-9_\-+=.,/:@]+$/.test(word)) return word;
+  if (style === 'posix') return `'${word.replace(/'/g, `'\\''`)}'`;
+  if (style === 'powershell') return `'${word.replace(/'/g, "''")}'`;
+  if (word !== '' && /^[A-Za-z0-9_\-+=.,/:@\\]+$/.test(word)) return word; // a Windows path
+  // cmd.exe hands the line to the program, which splits it by the Windows C runtime's rules: a quote is \", and the
+  // backslashes before a quote (or the closing one) are doubled
+  let out = '"';
+  let slashes = 0;
+  for (const ch of word) {
+    if (ch === '\\') slashes += 1;
+    else {
+      out += ch === '"' ? `${'\\'.repeat(slashes * 2 + 1)}"` : `${'\\'.repeat(slashes)}${ch}`;
+      slashes = 0;
+    }
+  }
+  return `${out}${'\\'.repeat(slashes * 2)}"`;
+}
+
+/**
+ * #242 F4: the command line of the words after `--`. One word is a whole command line, run by the shell as it is;
+ * several are what the agent's own shell already split and unquoted, so each is quoted for the shell that runs them
+ * and reaches the test as one argument, spaces and quotes included.
+ */
+export function commandLine(words, shell) {
+  if (words.length === 1) return words[0].trim();
+  const style = quoting(shell);
+  return words.map((w) => quoteWord(w, style)).join(' ');
 }
 
 const json = (code, body) => ({ code, out: `${JSON.stringify({ format: FORMAT, ...body }, null, 2)}\n`, err: '' });
@@ -355,12 +397,12 @@ export function main(argv, deps = defaultDeps()) {
   try {
     const [kind, ...rest] = argv;
     if (kind === 'run') {
-      const { flags, command } = parseArgs(rest);
-      return runOne(flags, command, deps);
+      const { flags, words } = parseArgs(rest);
+      return runOne(flags, words === null ? null : commandLine(words, flags.shell), deps);
     }
     if (kind === 'summary') {
-      const { flags, command } = parseArgs(rest);
-      if (command !== null || Object.keys(flags).some((f) => f !== 'record')) throw new UsageError('summary takes --record <test record> alone');
+      const { flags, words } = parseArgs(rest);
+      if (words !== null || Object.keys(flags).some((f) => f !== 'record')) throw new UsageError('summary takes --record <test record> alone');
       if (flags.record === undefined) throw new UsageError('summary needs --record <test record>');
       const record = resolve(flags.record);
       const s = summarize(readRecords(record));

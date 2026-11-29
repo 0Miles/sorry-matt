@@ -1821,7 +1821,7 @@ function minimalTests(c, id, t) {
   const runner = runnerCommand({ worktree: null, limit: c.limits['timeout-test'], record, status });
   const untested = untestedLines(testSummary(c.deps, record).untested);
   return [
-    `- Run every test command through \`${runner}\` (your command in place of <test command>): a test past its limit is killed, recorded and skipped — no result, not red; a test that fails is red.`,
+    `- Run every test command through \`${runner}\` (your command in place of <test command>, typed as you would, quotes included: each word reaches the test as one argument; a command line with &&, pipes or redirects goes there as one quoted argument): a test past its limit is killed, recorded and skipped — no result, not red; a test that fails is red.`,
     untested.length
       ? `- Unverified (test timeout): these tests have no result; say in your report what of the change only they would show.\n${untested.map((l) => `  ${l}`).join('\n')}`
       : '- Unverified (test timeout): none.',

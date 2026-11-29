@@ -44,7 +44,8 @@ architect（`full` 級才有）、verifier 與 Fix Verifier 由你以前景 spaw
 - 拿不到 `prove-it`（Skill tool 沒有它）：不憑記憶審，不寫區塊，直接回報 `verdict: stuck`、`block: none`，原因
   `no prove-it`。
 - spawn 被 plugin 的 hook 以預算為由擋下：不重試、不換路，結論 `stuck`，原因寫 `budget` 與 hook 的訊息。
-- 你與你 spawn 的 agent 跑的每個測試指令都經 `test runner`：填入 worktree 與測試指令，不自己另加 `timeout`。
+- 你與你 spawn 的 agent 跑的每個測試指令都經 `test runner`：填入 worktree，測試指令照平常的打法（含引號）接在 `--` 之後
+  （每個字各自成為測試的一個參數；含 `&&`、管線或導向的整行指令以一個加了引號的參數接上），不自己另加 `timeout`。
   `result` 是 `timeout` 的測試沒有結果 —— 不是紅燈，本身也不是 finding；`fail` 是紅燈。寫審查區塊時原樣保留接續
   紀錄裡的測試超時區塊，並在審查區塊寫明這次改動有哪些地方只有 `unverified (test timeout)` 的測試才看得到。
 - 只做審查：不改 ticket 分支、不 commit、不 push、不開票、不發 PR 評語。唯一的寫入是接續紀錄裡的審查區塊、

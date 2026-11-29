@@ -224,6 +224,30 @@ test('bad arguments exit 2 and run nothing', (t) => {
   assert.equal(existsSync(r.record), false, 'nothing was recorded');
 });
 
+// #242 F4: the agent's own shell has already split and unquoted its test command; each word must reach the test as it is.
+test('the words after -- reach the test as they are, spaces and quotes included; one word is a whole command line', (t) => {
+  const r = setup(t);
+  const out = join(r.dir, 'argv.json');
+  const echo = join(r.dir, 'argv.js');
+  writeFileSync(echo, `require('fs').writeFileSync(${JSON.stringify(out)}, JSON.stringify(process.argv.slice(2)))\n`);
+  const words = ['--test-name-pattern=a b', `it's`, 'say "hi"', 'x.mjs', 'plain'];
+  const argvOf = (argv, more = []) => {
+    const res = main(['run', '--worktree', r.wt, '--limit', '1', '--record', r.record, ...more, '--', ...argv], deps());
+    assert.equal(res.code, 0, `${res.err}${res.out}`);
+    return JSON.parse(readFileSync(out, 'utf8'));
+  };
+  // as the agent's shell hands them over: one argument each
+  assert.deepEqual(argvOf(['node', echo, ...words]), words);
+  // one argument is the whole command line, run by the shell as it is
+  assert.deepEqual(argvOf([`node "${fwd(echo)}" one two`]), ['one', 'two']);
+  // under a POSIX shell named with --shell the same words arrive the same
+  const bash = spawnSync('bash', ['-c', 'exit 0']);
+  if (bash.status === 0) assert.deepEqual(argvOf(['node', fwd(echo), ...words], ['--shell', 'bash']), words);
+  // the record keeps the command line that ran, the words quoted
+  const [rec] = readRecords(r.record);
+  assert.ok(rec.command.includes('a b') && rec.command.startsWith('node '), rec.command);
+});
+
 test('--limit defaults to 10 minutes; as a process it prints the JSON and exits with the test', (t) => {
   const r = setup(t);
   const res = main(['run', '--worktree', r.wt, '--record', r.record, '--', PASS], deps({ minuteMs: 60_000 }));
