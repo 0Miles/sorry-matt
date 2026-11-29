@@ -115,6 +115,21 @@
 `observations-final` judge：對照線的最終 tip 逐項讀程式碼，在那張票上標「仍存在」或「已由 <票>（<SHA>）解決」，
 不加新項目；記 `checked`。收尾 judge 等它記完才發。
 
+**後續票**（#244，profile `observations: follow-up`）：收官等每條線的觀察票都判過去處、每張後續票的
+`follow-up-close` 都記完、run 結束時的 open issue 數也數完，才發收尾。
+
+- **`follow-up-close`**：在那張觀察票留言寫結果（`ticket-pr`：PR 連結與 merge commit；其他：線上的 merge commit）與逐項
+  是否修掉，沒修的逐項標原因。全部修掉時記 `closed`：`ticket-pr` 下 PR 的 `Closes` 行在合併進預設分支時已關掉它，
+  沒關就 `gh issue close`；`aggregate-pr` 下它和其他完成票一樣隨總 PR 關（下面「關票」）；Local Markdown 照 tracker
+  慣例改 `Status`，commit 到線上。有沒修的記 `kept-open`：保持 open（合併時被關掉就重開），總 PR body 裡它那節不寫
+  `Closes`。沒合併（卡住、待裁決、留給人合併）的後續票只有 `kept-open`。
+- **open issue 數**：開始時（第一個派票點之前）與收尾前各數一次 —— GitHub 由 tick 跑 `gh issue list --state open`，
+  Local Markdown 由 tick 發 judge 請你數狀態不是 done／closed 的票檔，以 `counted --value <n>` 記下。
+- **對帳表**：凍結票與後續票**分開列**。凍結票照下面「最終輸出」的對帳表（`ticket-pr` 下 `meta.tickets` 只有凍結票）；
+  後續票照 `wrap-up` 的 `meta.followUps.added`（票、線、來源觀察票、終局、merge SHA、PR、`follow-up-close` 的結果），
+  沒成為後續票的觀察票照 `meta.followUps.notAdded` 逐條附理由。接著寫 run 開始與結束時的 open issue 數
+  （`meta.openIssues` 的 `start` 與 `end`；數不到的是 null，寫明數不到）。
+
 **最終輸出**：每條線的總 PR 或整合分支、併入的基底 SHA（未併入時標明）、完整驗證的 SHA 與來源、涵蓋全部初始
 票的**對帳表**（`state.mjs show`，含每張票的退回次數，每列指向接續紀錄；合票的成員票各佔一列，終局、merge SHA
 與接續紀錄同主票，並寫明屬於哪個合票）、**本 run 的計量與預算**（state 的
@@ -132,5 +147,5 @@
 完成判準：精簡的修法與併入基底各是自己的 commit；總 PR body 有依 `review-guide.mjs` 輸出寫的逐票導覽，
 `size.over` 為 true 時開頭有門檻提醒；未併入的線寫明衝突檔案與嘗試的基底 SHA，並留給人合併；每條線恰有一項
 可供人合併的交付，或已依 `merge-gate.mjs` 的決定送出合併並回報；已合併的總 PR，其完成票都已關閉，關鍵字不生效的
-在人工作業清單有關票指令；`retro.mjs record` 已跑過，以非 0 結束時結尾摘要寫明原因；輸出列出了對帳表、需授權動作的結果與計量（含分段計量或沒有的原因），以及跳過精簡的線，
+在人工作業清單有關票指令；`observations: follow-up` 時對帳表分開列出凍結票與後續票，並寫出 run 開始與結束時的 open issue 數；`retro.mjs record` 已跑過，以非 0 結束時結尾摘要寫明原因；輸出列出了對帳表、需授權動作的結果與計量（含分段計量或沒有的原因），以及跳過精簡的線，
 其理由在自答清單；獨立執行時 ledger 第一行已是 ended 標記。

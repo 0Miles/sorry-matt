@@ -200,9 +200,9 @@
 //   only when nothing else is left to do and at most once per wake-up; the finish once every ticket is at an end
 //   state.
 //   A dispatch point runs when: it is the first; since the last one a ticket was merged or delivered, went stuck or
-//   awaiting ruling, was sent back, or came back from expansion; a red line turned green or a line failed
-//   verification; or no ticket is in flight while candidates remain. It is: usage and the progress check
-//   (deadline.mjs progress; a stop ends the dispatching for good), CI per line, frontier.mjs, stalled tickets to
+//   awaiting ruling, was sent back, or came back from expansion, or a follow-up ticket was added (#244); a red line
+//   turned green or a line failed verification; or no ticket is in flight while candidates remain. It is: usage and
+//   the progress check (deadline.mjs progress; a stop ends the dispatching for good), CI per line, frontier.mjs, stalled tickets to
 //   awaiting ruling, acceptance per candidate (expansion for those with no criteria), the snapshot, predicted
 //   files, overlap.mjs, and a ticket branch, brief and implementation agent for each `start` ticket.
 //   A line on local verification (no `origin`, or settled as CI not covering it) has no CI read and no local
@@ -220,7 +220,39 @@
 //   It does not hold the ticket up: the verdict's stage move is in the same list. One judge per such review, in review
 //   order, the next handed out once the one before is recorded; once a raw ticket is on file for the ticket (tick's
 //   flag `observationsIssue`), the judge names it, the new items go into it, and `filed` with another id is refused
-//   (3). The wrap-up waits for the filings in its list.
+//   (3). The wrap-up waits for the filings in its list. A follow-up ticket's reviews (#244, below) file theirs apart,
+//   in one raw ticket for the follow-ups of the line (flag `follow-ups:<line>`, the judge's meta.key), which never
+//   becomes a follow-up itself.
+//
+// Follow-ups (#244, profile observations: follow-up)
+//   Under the default observations: file a line's observation ticket stays a raw ticket outside the run, and none of
+//   this happens. Under follow-up:
+//   - The open issues are counted at the start (`open-issues:start`, before the first dispatch point) and once more
+//     at the finish (`open-issues:end`, after the finish's judges): on GitHub an exec of `gh issue list --state open
+//     --json number --jq length` (stdout `tick/open-issues/<which>.txt`), in Local Markdown a judge the host
+//     records `counted --value <n>`.
+//   - Once every frozen ticket of a line is at an end state and the observations of their reviews are filed, the
+//     line's observation ticket is decided once (flag `line:<line>`.followUp): it becomes a follow-up through a
+//     `follow-up` judge (`follow-up:<line>`, outcome added — the host has done the first stage of the two-stage
+//     expansion: scope, blocker edges, ready-for-agent — or skipped with --value <why>); recording added runs
+//     `state.mjs add <ticket> --line <line> --derived observations`, and the ticket goes through the dispatch point
+//     as any candidate does: acceptance (expansion when it has no criteria), predicted files, overlap, an
+//     implementation agent, the review and the merge. It is not added — no judge, the reason kept for the wrap-up —
+//     when the run has stopped; the issue id is not one this tracker's ticket ids take, or is a ticket of the run
+//     already; no ticket of the line was merged, or one is left for a person to merge (a follow-up would build on code
+//     the base does not have); the follow-up cap is reached (`budget: follow-ups`, default 5, across the run); or
+//     `budget: spawns` or `budget: rounds` has no room left for one more ticket's share (FOLLOW_UP_SHARE, ASKING
+//     section 4's 20 spawns and 3 dispatch points). Such a line's observation ticket stays raw and gets its
+//     observations-final check as under file; one that became a follow-up does not (its close-out judges it).
+//   - A follow-up at an end state gets a `follow-up-close` judge (`follow-up-close:<ticket>`): comment the result
+//     (the PR or the merge commit) on the observation ticket, mark each item not fixed with its reason; closed when
+//     every item is fixed, kept-open otherwise (the only outcome when it was not merged).
+//   - The finish waits for all of it (the decisions, the close-outs, both counts); the wrap-up's meta gives
+//     `followUps`: { added: [{ ticket, line, from, stage, mergeSha, pr, url, close, reason }], notAdded: [{ line,
+//     issue, reason }] } and `openIssues`: { start, end } (a count that could not be read is null); under ticket-pr
+//     its `tickets` rows are the frozen tickets only.
+//   A dispatch point runs when a follow-up was added. A follow-up's own observations derive no further follow-up:
+//   one level only.
 //
 // A red light that maps to no ticket (#144)
 //   The `red-light` judge (RED-LIGHT.md) has the outcome `unmatched` while the line has a fix round left (two per red
@@ -336,7 +368,9 @@
 //   "issued": { "<action id>": {…, "held"?: true} },   // held: a batch-1 spawn of a list run has not returned (#146)
 //   "done": { "<action id>": { "at", "exit"?, "outcome"?, "value"?, "log"? } },
 //   "ran": { "<action id>": { "exit", "signal"?, "log", "at", "argv", "stdout", "cwd" } },  // run ran it, not recorded
-//   "flags": { "<ticket>": {…} }, "failed": { "<line>": "<UTC>" },
+//   "flags": { "<ticket>": {…}, "line:<line>" | "follow-ups:<line>": { "observationsIssue"?, "followUp"? } },
+//                                                  // followUp (#244): { ticket, added, reason?, at }
+//   "failed": { "<line>": "<UTC>" },
 //   "red": { "<line>": { "sha", "at", "ciFix"?: { "round", "status": "pending" | "dispatched" | "ended", "sha",
 //                                                  "failure" } } },     // the ci-fix of a red light with no ticket
 //   "baseRed": { "sha", "at", "n", "sent"?, "left"?, "settled"? } | absent, "baseRedN": <n>,
@@ -431,7 +465,10 @@ export const LIMIT_DEFAULTS = Object.freeze({
   'timeout-verify': 30, // each check of a local verification, minutes: verify.mjs --timeout (#215)
   'timeout-test': 10, // each test command an agent runs, minutes: run-test.mjs --limit (#242)
   'wake-check': 20, // the fallback wake-up's longest wait, minutes
+  'follow-ups': 5, // #244: the most follow-up tickets a run under observations: follow-up adds
 });
+/** #244: one ticket's share of the run's budget (ASKING section 4: 20 spawns, 3 dispatch points), kept free for a follow-up. */
+const FOLLOW_UP_SHARE = Object.freeze({ spawns: 20, rounds: 3 });
 // The ledger's `budget: <name> <integer>` line, in the shape hooks/runs.mjs reads it.
 const BUDGET_LINE = /^\s*(?:[-*+]\s+)?(?:`\s*)?budget:\s*(?:`\s*)?([a-z][a-z-]*)\s+(\d+)\s*(?:`\s*)?$/;
 const TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
@@ -2001,29 +2038,37 @@ function siblingScope(c, id, tag) {
  * names the raw ticket on file for the line, which its new items join, an item already there merged, not repeated.
  */
 function stepObservations(c) {
-  const busy = new Set(); // lines with a judge in this list
+  const busy = new Set(); // raw tickets (their flag keys) with a judge in this list
   for (const [id, t] of Object.entries(c.state.tickets)) {
-    if (busy.has(t.line)) continue;
+    // #244: a follow-up's observations go to a raw ticket of their own, apart from the line's
+    const key = t.derived ? `follow-ups:${t.line}` : `line:${t.line}`;
+    if (busy.has(key)) continue;
     const at = t.reviews.findIndex((r, i) => (r.observations ?? 0) + (r.preExisting ?? 0) > 0 && !c.done(`observations:${id}:${i + 1}`));
     if (at < 0) continue;
-    busy.add(t.line);
+    busy.add(key);
     const r = t.reviews[at];
     const o = r.observations ?? 0;
     const counts = `${o} observation${o === 1 ? '' : 's'} and ${r.preExisting ?? 0} pre-existing`;
     const where = `the \`observations\` and \`pre-existing\` sections of its ${r.mode} review block (review ${at + 1}) in ${statusRecordOf(c, id, t)}`;
-    const issue = c.flag(`line:${t.line}`).observationsIssue ?? c.flag(id).observationsIssue;
+    const issue = c.flag(key).observationsIssue ?? c.flag(id).observationsIssue;
     const how =
       c.cfg.tracker === 'github'
         ? '`gh issue create` without `ready-for-agent`, the body polished by ASKING section 6'
         : `the next unused ticket file in ${c.cfg.ticketsDir} with Status needs-triage, committed to ${t.line} (pushed before this wake-up ends when there is an origin)`;
-    const what = issue
-      ? `${id}'s ${r.mode} review reports ${counts}. Read only ${where}; add its items to ${issue}, the raw ticket of line ${t.line} (location, one sentence, evidence path each, and the ticket it came from). An item at the same location as one already there, or about the same problem, is not added again: name ${id} among that item's sources. The same raw ticket, not another. Record filed with --value ${issue}.`
-      : `${id}'s ${r.mode} review reports ${counts}. Read only ${where}, and file one raw ticket for line ${t.line} listing each item (location, one sentence, evidence path, the ticket it came from), linked to the status record: ${how}. Later reviews of the line's tickets add theirs to it. It stays outside the frozen ticket set. Record filed with --value <issue id>.`;
+    const of = t.derived ? `the follow-ups of line ${t.line}` : `line ${t.line}`;
+    const what = t.derived
+      ? issue
+        ? `${id} is a follow-up ticket; its ${r.mode} review reports ${counts}. Read only ${where}; add its items to ${issue}, the raw ticket of ${of} (location, one sentence, evidence path each, and the ticket it came from). An item at the same location as one already there, or about the same problem, is not added again: name ${id} among that item's sources. The same raw ticket, not another; it never becomes a follow-up (one level only). Record filed with --value ${issue}.`
+        : `${id} is a follow-up ticket; its ${r.mode} review reports ${counts}. Read only ${where}, and file one raw ticket for ${of} listing each item (location, one sentence, evidence path, the ticket it came from), linked to the status record: ${how}. Later reviews of the line's follow-ups add theirs to it. It never becomes a follow-up: a follow-up's observations derive no further one (one level only). Record filed with --value <issue id>.`
+      : issue
+        ? `${id}'s ${r.mode} review reports ${counts}. Read only ${where}; add its items to ${issue}, the raw ticket of line ${t.line} (location, one sentence, evidence path each, and the ticket it came from). An item at the same location as one already there, or about the same problem, is not added again: name ${id} among that item's sources. The same raw ticket, not another. Record filed with --value ${issue}.`
+        : `${id}'s ${r.mode} review reports ${counts}. Read only ${where}, and file one raw ticket for line ${t.line} listing each item (location, one sentence, evidence path, the ticket it came from), linked to the status record: ${how}. Later reviews of the line's tickets add theirs to it. It stays outside the frozen ticket set. Record filed with --value <issue id>.`;
     c.emit(
       judge(`observations:${id}:${at + 1}`, 'observations', what, ['filed'], [doc('SKILL.md', 'section 2, Filing along the way'), doc('ASKING.md', 'section 6')], {
         tickets: [id],
         line: t.line,
         needs: { value: 'issue id' },
+        ...(t.derived ? { meta: { key } } : {}),
       }),
     );
   }
@@ -3031,6 +3076,7 @@ function dueReasons(c) {
       else if (h.from === 'expanding') reasons.add('an expansion agent reported');
     }
     if (t.merges.length > (last.merges[id] ?? 0)) reasons.add('a ticket was merged');
+    if (t.derived && !(id in last.history)) reasons.add('a follow-up ticket was added'); // #244
     // #198: the one upstream a waiting ticket waits on got its branch (it was dispatched): it can be stacked now
     if (t.stage === 'waiting-upstream' && t.waitingOn.length === 1 && c.profile.integrate === 'ticket-pr' && stackFree(c, t.waitingOn[0], id) && ghStackReady(c)) {
       reasons.add('an upstream can take a stacked ticket');
@@ -3412,15 +3458,20 @@ function predictedOf(c, id) {
   return out;
 }
 
-function progressPlan(c) {
-  const { state } = c;
-  const u = state.usage;
-  let spawns = u.spawns;
+/** The spawns used so far: the budget hook's `<run>.counters.json` beside the state when it has a count, else usage's. */
+function spawnsUsed(c) {
   const counters = c.path.replace(/\.state\.json$/i, '.counters.json');
   if (counters !== c.path && c.deps.exists(counters)) {
     const data = readJsonFile(c.deps, counters);
-    if (data && Number.isInteger(data.spawns)) spawns = data.spawns;
+    if (data && Number.isInteger(data.spawns)) return data.spawns;
   }
+  return c.state.usage.spawns;
+}
+
+function progressPlan(c) {
+  const { state } = c;
+  const u = state.usage;
+  const spawns = spawnsUsed(c);
   const hours = u.started === null ? 0 : Math.max(0, (c.nowMs - Date.parse(u.started)) / 1000 - u.waitingSeconds) / 3600;
   return {
     previous: u.snapshot,
@@ -3546,6 +3597,168 @@ function expandTail(c, r, after = []) {
   });
 }
 
+// ---- follow-ups (#244) ----------------------------------------------------------------------------------------------
+
+/** #244: the ticket id an observation ticket's recorded id stands for in this tracker, or null when it is none. */
+function issueId(c, value) {
+  const v = String(value ?? '').trim();
+  if (c.cfg.tracker === 'github') {
+    const m = /^#?(\d+)$/.exec(v) ?? /\/issues\/(\d+)\/?$/.exec(v);
+    return m ? `#${m[1]}` : null;
+  }
+  const name = basename(v.replace(/\\/g, '/'));
+  return name && !/\s/.test(name) ? name : null;
+}
+
+/**
+ * #244: the open issues at the run's start or end: on GitHub an exec of `gh issue list`, in Local Markdown a judge.
+ * Returns { n } once counted (n null when the count cannot be read), or null while it is being counted.
+ */
+function openIssueCount(c, which, after = []) {
+  const id = `open-issues:${which}`;
+  const whole = (x) => (/^\s*\d+\s*$/.test(String(x ?? '')) ? Number.parseInt(String(x), 10) : null);
+  if (c.cfg.tracker === 'github') {
+    const out = c.tick('open-issues', `${which}.txt`);
+    if (c.done(id)) {
+      let text = null;
+      try {
+        text = c.deps.read(out);
+      } catch {}
+      return { n: whole(text) };
+    }
+    c.emit(exec(id, 'open-issues', ['gh', 'issue', 'list', '--repo', c.cfg.repo, '--state', 'open', '--limit', '10000', '--json', 'number', '--jq', 'length'], { stdout: out, after }));
+    return null;
+  }
+  if (c.done(id)) return { n: whole(c.book.done[id].value) };
+  c.emit(
+    judge(
+      id,
+      'open-issues',
+      `Count this run's open tickets ${which === 'start' ? 'now, at its start' : 'now, at its end'}: the ticket files in ${c.cfg.ticketsDir} on ${c.cfg.base} and on each line's integration branch whose Status is not done or closed by the tracker's convention, each file once. Record counted with --value <n>.`,
+      ['counted'],
+      [doc('FINISH.md', 'follow-up tickets')],
+      { after, needs: { value: 'n' } },
+    ),
+  );
+  return null;
+}
+
+/** #244: why line `line`'s observation ticket does not become a follow-up now, or null when it does. */
+function followUpBlocked(c, line, issue, ticket, frozen, added) {
+  const { state, limits } = c;
+  if (state.stop) return `the run stopped (${state.stop.stoppedBy.join(', ')}): nothing more is dispatched`;
+  if (!ticket) return `${issue} is not a ticket id of this run's tracker (${c.cfg.tracker})`;
+  if (c.leadOf(ticket) !== null) return `${ticket} is a ticket of this run already`;
+  const delivered = frozen.filter(([, t]) => t.stage === 'delivered');
+  if (!delivered.some(([, t]) => t.merges.length)) return `no ticket of line ${line} was merged`;
+  const left = delivered.filter(([, t]) => !t.merges.length).map(([id]) => id);
+  if (left.length) return `${left.join(', ')} of line ${line} ${left.length === 1 ? 'is' : 'are'} left for a person to merge: a follow-up would build on code the base does not have yet`;
+  const n = Object.values(state.tickets).filter((t) => t.derived).length + added;
+  if (n >= limits['follow-ups']) return `the follow-up cap (budget: follow-ups ${limits['follow-ups']}) is reached: ${n} added`;
+  const spawns = spawnsUsed(c);
+  if (spawns + FOLLOW_UP_SHARE.spawns > limits.spawns) return `budget: spawns ${limits.spawns} has no room for one more ticket's share (${spawns} used, ${FOLLOW_UP_SHARE.spawns} more)`;
+  if (state.usage.rounds + FOLLOW_UP_SHARE.rounds > limits.rounds) return `budget: rounds ${limits.rounds} has no room for one more ticket's share (${state.usage.rounds} used, ${FOLLOW_UP_SHARE.rounds} more)`;
+  return null;
+}
+
+/**
+ * #244, profile observations: follow-up (the header's Follow-ups): the start count, each line's observation ticket
+ * decided once its frozen tickets are at an end state, and each follow-up's close-out once it is at one.
+ */
+function stepFollowUps(c) {
+  const { state, book, profile } = c;
+  if (profile.observations !== 'follow-up') return;
+  openIssueCount(c, 'start');
+  let added = 0; // judges handed out in this list, which count toward the cap before they are recorded
+  for (const line of Object.keys(state.lines)) {
+    const f = book.flags[`line:${line}`];
+    const issue = f?.observationsIssue;
+    if (!issue || f.followUp) continue;
+    const frozen = Object.entries(state.tickets).filter(([, t]) => t.line === line && !t.derived);
+    if (!frozen.every(([, t]) => TERMINAL.includes(t.stage))) continue;
+    // the items of every review of the line are filed first
+    if (frozen.some(([id, t]) => t.reviews.some((r, i) => (r.observations ?? 0) + (r.preExisting ?? 0) > 0 && !c.done(`observations:${id}:${i + 1}`)))) continue;
+    const ticket = issueId(c, issue);
+    const why = followUpBlocked(c, line, issue, ticket, frozen, added);
+    if (why) {
+      f.followUp = { ticket, added: false, reason: why, at: c.now };
+      continue;
+    }
+    added += 1;
+    const ready = c.cfg.tracker === 'github' ? 'the `ready-for-agent` label' : `Status ready-for-agent in the ticket file, committed to ${line}`;
+    c.emit(
+      judge(
+        `follow-up:${line}`,
+        'follow-up',
+        `Every ticket of line ${line} is at an end state and merged, and this run's profile is observations: follow-up: ${ticket}, the line's observation ticket, becomes a follow-up ticket of the run (SKILL.md section 2, Filing along the way). Do the first stage of the two-stage expansion on it, as for a needs-triage ticket in scope: a one-sentence scope, its blocker edges, and ${ready}. Write no acceptance criteria: the expansion agent writes them when it is dispatched. Record added: tick adds it to the run (state.mjs add --derived observations), kept apart from the frozen tickets, and its acceptance, predicted files, implementation, review and merge follow as for any ticket. When nothing in it is left to fix (each item already resolved on ${c.target(line)}), record skipped with --value <why>: it stays a raw ticket.`,
+        ['added', 'skipped'],
+        [doc('SKILL.md', 'section 2, Filing along the way'), { path: resolve(SKILL, '..', 'have-it-all-done', 'SKILL.md'), part: 'section 0 (two-stage expansion)' }],
+        { line, meta: { ticket, issue }, needs: { value: 'why, with skipped' } },
+      ),
+    );
+  }
+  for (const [id, t] of Object.entries(state.tickets)) if (t.derived && TERMINAL.includes(t.stage)) followUpClose(c, id, t);
+}
+
+/** #244: a follow-up at an end state — its result on the observation ticket it is, closed or kept open. */
+function followUpClose(c, id, t) {
+  const merged = t.stage === 'delivered' && t.merges.length > 0;
+  const sha = t.merges.at(-1)?.sha ?? null;
+  const url = t.pr !== null && c.cfg.repo ? `https://github.com/${c.cfg.repo}/pull/${t.pr}` : null;
+  const github = c.cfg.tracker === 'github';
+  let what;
+  if (merged) {
+    const result = c.profile.integrate === 'ticket-pr' ? `pull request ${t.pr}${url ? ` (${url})` : ''} merged, merge commit ${sha}` : `merged into ${c.target(t.line)}, merge commit ${sha}`;
+    const closeHow = !github
+      ? `set its Status to done by the tracker's convention, committed to ${t.line}`
+      : c.profile.integrate === 'ticket-pr'
+        ? `make sure it is closed (its PR's \`Closes\` line closed it when the PR merged into the default branch; else \`gh issue close ${numOf(id)}\`)`
+        : c.profile.integrate === 'aggregate-pr'
+          ? 'leave its closing to the aggregate PR, as for every completed ticket (FINISH.md, closing tickets)'
+          : `close it (\`gh issue close ${numOf(id)}\`)`;
+    what = `Follow-up ${id} (the observation ticket of line ${t.line}) is delivered: ${result}. Comment on ${id} with that result and, item by item, which items it fixed. Mark each item it did not fix in ${id} with the reason. Every item fixed: ${closeHow}, and record closed. Any item left: keep ${id} open (reopen it when the merge closed it; in an aggregate PR it gets no \`Closes\` line) and record kept-open.`;
+  } else if (t.stage === 'delivered') {
+    what = `Follow-up ${id} (the observation ticket of line ${t.line}) is delivered, but its pull request ${t.pr}${url ? ` (${url})` : ''} is left for a person to merge. Comment that on ${id}; its \`Closes\` line closes it once that PR merges. Keep it open and record kept-open.`;
+  } else {
+    what = `Follow-up ${id} (the observation ticket of line ${t.line}) is ${t.stage}${t.reason ? ` (${t.reason})` : ''}. Comment on ${id} with that, mark each of its items not fixed with that reason, keep it open, and record kept-open.`;
+  }
+  c.emit(
+    judge(`follow-up-close:${id}`, 'follow-up-close', what, merged ? ['closed', 'kept-open'] : ['kept-open'], [doc('FINISH.md', 'follow-up tickets'), doc('SKILL.md', 'section 2, Filing along the way')], {
+      tickets: [id],
+      line: t.line,
+      meta: { stage: t.stage, pr: t.pr, mergeSha: sha },
+    }),
+  );
+}
+
+/** #244: the wrap-up's follow-ups, apart from the frozen tickets: those added, and the lines' that were not, with why. */
+function followUpRows(c) {
+  const added = [];
+  const notAdded = [];
+  for (const line of Object.keys(c.state.lines)) {
+    const f = c.book.flags[`line:${line}`];
+    if (!f?.observationsIssue) continue;
+    const id = f.followUp?.added ? f.followUp.ticket : null;
+    const t = id ? c.state.tickets[id] : null;
+    if (!t) {
+      notAdded.push({ line, issue: f.observationsIssue, reason: f.followUp?.reason ?? 'not decided' });
+      continue;
+    }
+    added.push({
+      ticket: id,
+      line,
+      from: f.observationsIssue,
+      stage: t.stage,
+      mergeSha: t.merges.at(-1)?.sha ?? null,
+      pr: t.pr,
+      url: t.pr !== null && c.cfg.repo ? `https://github.com/${c.cfg.repo}/pull/${t.pr}` : null,
+      close: c.book.done[`follow-up-close:${id}`]?.outcome ?? null,
+      reason: t.reason ?? t.leftForHuman ?? null,
+    });
+  }
+  return { added, notAdded };
+}
+
 /** After a stop: everything not dispatched, and every expansion, is awaiting ruling. */
 function stepStop(c) {
   const stop = c.state.stop;
@@ -3561,6 +3774,12 @@ function stepFinish(c) {
   const { state, book, profile } = c;
   const tickets = Object.values(state.tickets);
   if (!tickets.every((t) => TERMINAL.includes(t.stage)) || book.dispatch || book.finished) return;
+  // #244: under observations: follow-up each line's follow-up is decided, and each follow-up closed out, first
+  const followUp = profile.observations === 'follow-up';
+  if (followUp) {
+    if (c.actions.some((a) => ['observations', 'follow-up', 'follow-up-close', 'open-issues'].includes(a.step))) return;
+    if (Object.keys(state.lines).some((l) => book.flags[`line:${l}`]?.observationsIssue && !book.flags[`line:${l}`].followUp)) return;
+  }
   // #197: the base-red episode (the revert PR) ends first — a revert left for a person goes on the human-work list
   // instead — and the base must have been read at its current tip after the last merge, with a concluded verdict
   if (profile.integrate === 'ticket-pr' && book.baseRed && !book.baseRed.left) return;
@@ -3607,24 +3826,42 @@ function stepFinish(c) {
   }
   // #205: each line's observation ticket, checked once against the line's final tip
   for (const l of Object.keys(state.lines)) {
-    const issue = book.flags[`line:${l}`]?.observationsIssue;
-    if (!issue) continue;
     const sha = c.git.ref(c.target(l)) ?? state.lines[l].tip;
-    c.emit(
-      judge(
-        `observations-final:${l}`,
-        'observations-final',
-        `${issue} holds the observations and pre-existing of line ${l}. Check each of its items against ${c.target(l)} at ${sha ?? 'its tip'}, and mark it in ${issue}: still present, or resolved by <ticket> (<sha>) when a later ticket of the line already changed it. Read the code at each item's location; add nothing new. Record checked.`,
-        ['checked'],
-        [doc('FINISH.md', 'the observation ticket of a line'), doc('SKILL.md', 'section 2, Filing along the way')],
-        { line: l, after: c.actions.filter((a) => a.step === 'observations').map((a) => a.id) },
-      ),
-    );
+    // #244: a line's observation ticket that became a follow-up is a ticket of the run, closed out on its own; the raw
+    // ticket of the follow-ups' own observations is checked as a line's is
+    const raw = [
+      [`observations-final:${l}`, book.flags[`line:${l}`]?.followUp?.added ? null : book.flags[`line:${l}`]?.observationsIssue, `line ${l}`],
+      [`observations-final:${l}:follow-ups`, book.flags[`follow-ups:${l}`]?.observationsIssue, `the follow-ups of line ${l}`],
+    ];
+    for (const [id, issue, of] of raw) {
+      if (!issue) continue;
+      c.emit(
+        judge(
+          id,
+          'observations-final',
+          `${issue} holds the observations and pre-existing of ${of}. Check each of its items against ${c.target(l)} at ${sha ?? 'its tip'}, and mark it in ${issue}: still present, or resolved by <ticket> (<sha>) when a later ticket of the line already changed it. Read the code at each item's location; add nothing new. Record checked.`,
+          ['checked'],
+          [doc('FINISH.md', 'the observation ticket of a line'), doc('SKILL.md', 'section 2, Filing along the way')],
+          { line: l, after: c.actions.filter((a) => a.step === 'observations').map((a) => a.id) },
+        ),
+      );
+    }
   }
   const skipped = simplifySkipped(c);
   const untested = untestedTickets(c); // #242
   const unverified = untested.length ? ` Tests with no result (unverified, test timeout) — list them in the final output: ${untested.map((x) => `${x.ticket}: ${x.commands.join('; ')}`).join(' | ')}.` : '';
   const after = [...c.actions.filter((a) => a.step === 'observations' || a.step === 'observations-final').map((a) => a.id), ...polish]; // #142: the raw tickets are filed first
+  // #244: the follow-ups apart from the frozen tickets, and the open issues counted again once the judges above are done
+  let follow = null;
+  if (followUp) {
+    const start = openIssueCount(c, 'start');
+    const end = openIssueCount(c, 'end', after);
+    if (!start || !end) return; // the wrap-up comes once the count is in
+    follow = { followUps: followUpRows(c), openIssues: { start: start.n, end: end.n } };
+  }
+  const followText = follow
+    ? ` List the follow-up tickets apart from the frozen ones in the reconciliation table (meta.followUps: those added, and each line's observation ticket not added, with why), and the open issues at the run's start and end (meta.openIssues: ${follow.openIssues.start ?? 'unknown'} → ${follow.openIssues.end ?? 'unknown'}).`
+    : '';
   if (rows) {
     // #200: integrate: ticket-pr — every ticket was its own delivery; no simplify pass, base sync, full verification,
     // review-guide.mjs or aggregate PR
@@ -3640,10 +3877,10 @@ function stepFinish(c) {
           amended.length
             ? ` Left for a person because a ruling amended their acceptance (meta.amended, with each one's ruling files and criteria before and after): ${amended.map((x) => `PR ${x.pr} (${x.ticket})`).join(', ')}. They stay on the human-work list; have-it-all-done's handoff asks once whether to merge them, and runs meta.amended's check, the merge and its record for each one the user authorizes (FINISH.md, integrate: ticket-pr).`
             : ''
-        } Record done.`,
+        }${followText} Record done.`,
         ['done'],
-        [doc('FINISH.md', 'integrate: ticket-pr')],
-        { after, meta: { tickets: rows, humanWork: human, ...(amended.length ? { amended } : {}), ...(untested.length ? { untested } : {}) } },
+        [doc('FINISH.md', 'integrate: ticket-pr'), ...(follow ? [doc('FINISH.md', 'follow-up tickets')] : [])],
+        { after, meta: { tickets: rows.filter((r) => !c.ticketOf(r.ticket)?.derived), humanWork: human, ...(amended.length ? { amended } : {}), ...(untested.length ? { untested } : {}), ...(follow ?? {}) } },
       ),
     );
     return;
@@ -3654,12 +3891,12 @@ function stepFinish(c) {
       'wrap-up',
       `Every line is through the finish. Read FINISH.md and do what is left after the lines' delivery: the cleanup (clean-it-up), the merge where authority allows${profile.integrate === 'direct' ? ' (integrate: direct — the tickets are on the base branch already; there is no aggregate PR)' : ' (merge queue included)'}, closing tickets, the final output with the reconciliation table, run metrics and spawn breakdown, and the ledger's ended marker when standalone.${
         skipped.length ? ` Lines that skipped the simplify pass: write each reason into the self-answer log and list the lines in the closing summary — ${skipped.map((x) => `${x.line}: ${x.reason}`).join('; ')}.` : ''
-      }${unverified} Record done.`,
+      }${unverified}${followText} Record done.`,
       ['done'],
-      [doc('FINISH.md', 'after the delivery of each line')],
+      [doc('FINISH.md', 'after the delivery of each line'), ...(follow ? [doc('FINISH.md', 'follow-up tickets')] : [])],
       {
         after,
-        ...(skipped.length || untested.length ? { meta: { ...(skipped.length ? { simplifySkipped: skipped } : {}), ...(untested.length ? { untested } : {}) } } : {}),
+        ...(skipped.length || untested.length || follow ? { meta: { ...(skipped.length ? { simplifySkipped: skipped } : {}), ...(untested.length ? { untested } : {}), ...(follow ?? {}) } } : {}),
       },
     ),
   );
@@ -3923,6 +4160,7 @@ const EXEC_REFERENCE = {
   'ci-watch': doc('FINISH.md', 'step 3 (full verification)'),
   'sync-base': doc('FINISH.md', 'step 2 (sync the base)'),
   'earliest-red': { path: SELF, part: 'header (a red line on local verification: the earliest-red scan)' },
+  'open-issues': { path: SELF, part: 'header (Follow-ups)' }, // #244
 };
 
 function batches(actions) {
@@ -3970,6 +4208,7 @@ export function next(path, reported, now, deps, { hold = false, views = null } =
   stepExpandReassign(c);
   stepTicketPr(c);
   stepIntegration(c);
+  stepFollowUps(c);
   stepDispatch(c);
   stepFinish(c);
   if (c.actions.length) return finish(c, 'tick');
@@ -4384,13 +4623,29 @@ export function record(path, id, flags, now, deps) {
       // #142, #205: one raw ticket per line; a later review's items go into it
       if (!flags.value) throw new UsageError(`${id}: record filed with --value <issue id>`);
       const ln = issued.line ?? ticket(tickets[0])?.line;
-      const f = flag(`line:${ln}`);
+      // #244: a follow-up's go to the raw ticket of the line's follow-ups (meta.key), never the line's own
+      const f = flag(meta.key ?? `line:${ln}`);
       const onFile = f.observationsIssue ?? flag(tickets[0]).observationsIssue;
       if (onFile && onFile !== flags.value)
-        throw new Refused(`${id}: the observations and pre-existing of line ${ln} go to ${onFile}, the raw ticket filed for it; add the new items there and record filed with --value ${onFile}`);
+        throw new Refused(`${id}: the observations and pre-existing of ${meta.key ? `the follow-ups of line ${ln}` : `line ${ln}`} go to ${onFile}, the raw ticket filed for it; add the new items there and record filed with --value ${onFile}`);
       f.observationsIssue = flags.value;
       break;
     }
+    // #244: a line's observation ticket as a follow-up ticket of the run
+    case 'follow-up': {
+      const f = flag(`line:${issued.line}`);
+      if (outcome === 'added') {
+        if (!ticket(meta.ticket)) S('add', meta.ticket, '--line', issued.line, '--derived', 'observations');
+        f.followUp = { ticket: meta.ticket, added: true, at: now };
+      } else {
+        if (typeof flags.value !== 'string' || !flags.value.trim()) throw new UsageError(`${id}: record skipped with --value <why>`);
+        f.followUp = { ticket: meta.ticket, added: false, reason: flags.value, at: now };
+      }
+      break;
+    }
+    case 'open-issues':
+      if (issued.kind !== 'exec' && !/^\d+$/.test(flags.value ?? '')) throw new UsageError(`${id}: record counted with --value <the number of open tickets>`);
+      break;
     case 'observations-final':
       break;
     case 'file-issue':

@@ -62,7 +62,9 @@ ledger 旁的 `<run>.state.json`，只經由腳本寫，不手改；schema 與�
      **拒絕或沒回應**：也記進 ledger 第 5 欄；PR 照常開、照常疊，但合併一律留給人，不送合併指令。
 6. `state.mjs init --run <run> --tracker github|local`（`integrate` 的預設依它：GitHub 是 `ticket-pr`，Local Markdown
    是 `aggregate-pr`）；這個 run 要放寬流程時，在這裡以 `state.mjs profile` 寫一次（`ASKING.md` 第 4 節；組合時
-   沿用裁決點寫好的）。`state.mjs add` 每條線的票、`state.mjs line --lines` 記合線，對 `freeze.mjs` 輸出的每個
+   沿用裁決點寫好的）。**觀察的去處**（#244，profile 的 `observations`）：使用者直接指定時照寫；獨立執行而使用者
+   的指令明確以清空 open issues 為目標時，把「審查觀察在本 run 接著修（`follow-up`）或照舊只開票（`file`）」列進凍結
+   的那一次提問，建議 `follow-up`；其餘維持預設 `file`。`state.mjs add` 每條線的票、`state.mjs line --lines` 記合線，對 `freeze.mjs` 輸出的每個
    `bundles` 跑 `state.mjs bundle <state> <lead> <其餘的票>...`，再對每條線跑 `scripts/integrate.mjs line-init`。
 7. `docs/agents/commands.md` 不存在時照 `ASKING.md` 第 0 節的產生規則產生，在每條線的整合分支上 commit
    （subject 不帶票 ID），不 commit 到使用者目前的分支。
@@ -70,7 +72,9 @@ ledger 旁的 `<run>.state.json`，只經由腳本寫，不手改；schema 與�
 9. `tick.mjs setup`，再跑 `state.mjs check <state> freeze --base <基底>`。gate 以 4 結束時照輸出列的每一項補齊
    再跑，過了才進第 1 節。
 
-**硬護欄**：初始票集一經凍結便不再擴張；執行期間新發現或新開的票只作為背景。
+**硬護欄**：初始票集一經凍結便不再擴張；執行期間新發現或新開的票只作為背景。唯一的例外是 profile
+`observations: follow-up` 的**後續票**（第 2 節「期間開票」）：它由 tick 以 `state.mjs add --derived observations`
+加進 run，記成「由觀察衍生」，和凍結票分開對帳；凍結票集本身不變。
 
 完成判準：已選定且驗證 tracker 模式；每張初始票有發布出處、tracker 原生識別與 blocker map；被排除的票都有
 佔用來源與解除條件；每組 `bundleCandidates` 的合或不合都在自答清單上，合了的都已 `state.mjs bundle`；`base-ci` 的警告已有裁決點的選擇、使用者的答案或代答紀錄；`integrate` 是 `ticket-pr` 且權限設定沒涵蓋兩條合併
@@ -251,14 +255,32 @@ merge commit 裡，不改寫 ticket 分支。它逐塊回報取捨，你記進�
 
 這些票留在初始票集與 frontier 之外。
 
+**後續票**（#244，profile `observations: follow-up`；預設 `file` 時以下都不發生）：一條線的凍結票都到終局、
+有合併、觀察也都開進那張觀察票之後，tick 判一次那張觀察票的去處（檔頭「Follow-ups」）：
+
+- **成為後續票**：tick 發 `follow-up` judge，你在那張票做**一階展開**（`have-it-all-done` 第 0 節「兩段展開」的第一段：
+  一句範圍、阻塞邊、依 tracker 慣例標 ready-for-agent；不寫驗收項，派票時由展開 agent 補），record `added`。tick
+  把它加進本 run，之後照一般的票走：驗收快照（沒有驗收項就展開）、預計檔案、進入 frontier、實作、審查、整併。
+  其中的項目都已在線上解決、沒東西可修時，record `skipped --value <理由>`，它留作 raw ticket。
+- **不成為後續票**（tick 自己判，不發 judge，理由帶到收尾）：run 已停下；線上沒有合併的票，或有留給人合併的票
+  （後續票會建在基底還沒有的程式碼上）；後續票已達上限（ledger 的 `budget: follow-ups`，預設 5，整個 run 合計）；
+  或 `budget: spawns`／`budget: rounds` 已容不下一張票的份額（`ASKING.md` 第 4 節的每票 20 個 spawn、3 個派票點）。
+  這張觀察票照舊是 raw ticket，收官時照常做 `observations-final`。
+- **只往下一層**：後續票自己的審查觀察照樣由 `observations` judge 開票，但開進「這條線的後續票」專用的另一張
+  raw ticket，永遠不再衍生後續票；收官時它也做 `observations-final`。
+- **後續票到終局時**，tick 發 `follow-up-close` judge：在那張觀察票留言記錄結果（修正的 PR 或 merge commit）與逐項
+  是否修掉；全部修掉就關閉（`closed`），有沒修的就逐項標明原因、保持 open（`kept-open`）。沒合併的後續票只有
+  `kept-open`。關票方式依整併方式，寫在 [`FINISH.md`](FINISH.md)「後續票」。
+
 ### 走到才讀的 reference
 
 `judge` 的 `reference` 指到下列檔案時全文讀取並照做：紅燈處置 [`RED-LIGHT.md`](RED-LIGHT.md)、超時處置
 [`TIMEOUTS.md`](TIMEOUTS.md)、退回重做與標卡住 [`SEND-BACK.md`](SEND-BACK.md)、收官 [`FINISH.md`](FINISH.md)。
 
-完成判準：交修的都是 `findings` 原文的位置；有觀察或 pre-existing 的線都恰有一張 raw ticket，收官時逐項對照過最終 tip；每個衝突解法只在
+完成判準：交修的都是 `findings` 原文的位置；有觀察或 pre-existing 的線都恰有一張 raw ticket，收官時逐項對照過最終 tip
+（`observations: follow-up` 下成為後續票的那張改由 `follow-up-close` 收尾，後續票自己的觀察另有一張）；每個衝突解法只在
 merge commit 裡，取捨在自答清單；期間新開的 raw tickets 都有來源連結，
-沒有混入凍結票集。
+沒有混入凍結票集；後續票都記成 `derived`，每張到終局的都有 `follow-up-close` 的結果。
 
 ## 3. 裁決與停止
 

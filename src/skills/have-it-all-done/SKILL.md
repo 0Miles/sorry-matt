@@ -154,7 +154,9 @@ Local Markdown 路徑）作為它的明確引數，沿用本 run 的 ledger。�
 - **人工作業清單**：每項都要有照著就能做完的步驟。步驟多或要走第三方介面時，呼叫
   Skill tool 帶入 `wizard` 產生互動式 wizard，並在清單裡指向它。
 - 交付（GitHub：每張票的 PR 與合併狀態，`aggregate-pr` 時每條線的總 PR；Local Markdown：每條線的整合分支與
-  tip SHA）與**對帳表**，含每張票的退回次數與退回紀錄的位置。
+  tip SHA）與**對帳表**，含每張票的退回次數與退回紀錄的位置。profile `observations: follow-up` 的 run，對帳表把凍結票
+  與後續票分開列（`wrap-up` 的 `meta.followUps`，含沒成為後續票的觀察票與理由），並寫出 run 開始與結束時的 open issue
+  數（`meta.openIssues`）。
 - 期間開票產生的 raw tickets、請使用者執行 `/triage` 的建議，以及所有待裁決項目。
 - **本 run 的計量與預算**（ledger 第 9 欄的上限，`get-to-work` state 的 `usage` 與 `stop`）：上限與用量；run 因上限或無進展斷路停下時，寫出停在哪一項與卡在哪裡。
 

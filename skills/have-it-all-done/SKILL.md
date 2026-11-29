@@ -205,7 +205,9 @@ It includes:
   point the list at it.
 - The delivery (GitHub: each ticket's PR and its merge state, or each line's aggregate PR under `aggregate-pr`;
   Local Markdown: each line's integration branch and tip SHA) and the **reconciliation table**, with each ticket's
-  send-back count and where its send-back records are.
+  send-back count and where its send-back records are. Under profile `observations: follow-up` the table lists the
+  frozen tickets and the follow-ups apart (the wrap-up's `meta.followUps`, with each observation ticket that did not
+  become a follow-up and why), and gives the open issues at the run's start and end (`meta.openIssues`).
 - Raw tickets created through filing along the way, a recommendation that the user run `/triage`, and every
   awaiting-ruling item.
 - **This run's metrics and budget** (the limits in the ledger's ninth field, `usage` and `stop` in `get-to-work`'s
