@@ -3619,6 +3619,7 @@ function openIssueCount(c, which, after = []) {
   const whole = (x) => (/^\s*\d+\s*$/.test(String(x ?? '')) ? Number.parseInt(String(x), 10) : null);
   if (c.cfg.tracker === 'github') {
     const out = c.tick('open-issues', `${which}.txt`);
+    if (c.status(id) === 'failed' && c.done(`failed:${id}`)) return { n: null }; // settled without a count
     if (c.done(id)) {
       let text = null;
       try {
