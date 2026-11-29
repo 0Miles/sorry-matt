@@ -4,6 +4,16 @@ This file is the second half of the deadline scan: read it in full when tick han
 the scan (`deadline.mjs scan`) and the extensions; every agent that comes here is to be stopped — no progress,
 already extended, or a progress fingerprint that could not be computed (the `judge` names the `error`).
 
+A time limit counts the agent's own work only (#241). Tests the agent runs through the test entry point
+(`run-test.mjs`, #242) are written into that worktree's test-run log (`sorry-matt-test-runs.jsonl` in its git dir; the
+format is in the header of `deadline.mjs`), and the scan adds the test time since the assignment (or the extension)
+back onto the deadline, giving `due`; while a test still runs within its own limit, the scan does not find the agent
+overdue, whatever `due` says. Each assignment — the implementation, each fix round — is timed from its own assigned
+time, never added to the previous round's or the implementation's. So an overdue agent here is one whose own work
+(writing code, committing, waiting) ran past the stage time limit, or whose tests did not go through the test entry
+point; merely waiting on its own background tests never gets here. On release, `state.mjs` adds the assignment's work
+time and test time to `usage.agentTime`, apart.
+
 1. **Stop**: `TaskStop` the agent. If it had just finished, record `collected`; its report is taken as usual — a
    review host agent's through the `collect` tick hands out in the next list, which records its verdict and the
    counts of its `counts:` line.
@@ -37,7 +47,7 @@ already extended, or a progress fingerprint that could not be computed (the `jud
    - **Already reassigned in this stage** → implementing, fixing or in review: stuck (`stuck`, per `SEND-BACK.md`, the
      reason being two timeouts); expanding: `awaiting-ruling`.
 3. **Leave a record**: write a timeout-handling paragraph into the ticket's status record — agent id, stage, assigned
-   time and deadline, the fingerprint at assignment and now, the handling — and add a row to the run-level self-answer
+   time and deadline (with the scan's `due` and `testSeconds`), the fingerprint at assignment and now, the handling — and add a row to the run-level self-answer
    log (the five columns of `ASKING.md` section 3). A red-light fix that maps to no ticket has no ticket: only the
    self-answer log row.
 

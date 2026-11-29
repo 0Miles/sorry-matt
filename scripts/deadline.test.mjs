@@ -4,11 +4,11 @@
 import './git-env.mjs'; // first: the git processes below skip automatic maintenance
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, readdirSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { execFileSync } from 'node:child_process';
-import { main } from '../src/skills/get-to-work/scripts/deadline.mjs';
+import { main, startTestRun, endTestRun, testTime } from '../src/skills/get-to-work/scripts/deadline.mjs';
 
 // Nothing a tree depends on is inherited from the machine: no system or global config, no system attributes, and
 // (in repo() below) a fixed object format and an empty init template. The script's own git calls run in this
@@ -274,7 +274,7 @@ test('scan: only a deadline earlier than now is overdue; equal is not, and an ag
     ['exact', false, null],
     ['early', false, null],
   ]);
-  assert.deepEqual(r.agents[1], { id: 'exact', overdue: false, action: null, deadline: '2026-03-10T12:00:00Z', extended: 'no', fingerprint: null, error: null });
+  assert.deepEqual(r.agents[1], { id: 'exact', overdue: false, action: null, deadline: '2026-03-10T12:00:00Z', due: '2026-03-10T12:00:00Z', testing: false, testSeconds: 0, extended: 'no', fingerprint: null, error: null });
 });
 
 test('scan: the plan\'s `now` is used when --now is absent, and --now wins over it', (t) => {
@@ -297,6 +297,9 @@ test('scan: overdue, not extended, a new commit (head differs) → extend to now
       overdue: true,
       action: 'extend',
       deadline: '2026-03-10T12:30:00Z',
+      due: '2026-03-10T12:30:00Z',
+      testing: false,
+      testSeconds: 0,
       extended: 'yes',
       fingerprint: { assigned: agent.fingerprint, current: { head, tree: agent.fingerprint.tree } },
       error: null,
@@ -326,6 +329,9 @@ test('scan: overdue, not extended, the fingerprint is the same → stop, deadlin
       overdue: true,
       action: 'stop',
       deadline: '2026-03-10T11:30:00Z',
+      due: '2026-03-10T11:30:00Z',
+      testing: false,
+      testSeconds: 0,
       extended: 'no',
       fingerprint: { assigned: agent.fingerprint, current: agent.fingerprint },
       error: null,
@@ -354,6 +360,9 @@ test('scan: an expansion agent progresses when any of its tickets has more expan
       overdue: true,
       action: 'extend',
       deadline: '2026-03-10T12:15:00Z',
+      due: '2026-03-10T12:15:00Z',
+      testing: false,
+      testSeconds: 0,
       extended: 'yes',
       fingerprint: { assigned: { expansions: { '#1': 0, '#2': 1 } }, current: { expansions: { '#1': 0, '#2': 2 } } },
       error: null,
@@ -450,6 +459,9 @@ test('scan: an overdue agent whose worktree is gone carries an error; the others
     overdue: true,
     action: null,
     deadline: '2026-03-10T11:30:00Z',
+    due: '2026-03-10T11:30:00Z',
+    testing: false,
+    testSeconds: 0,
     extended: 'no',
     fingerprint: { assigned: healthy.fingerprint, current: null },
     error: null,
@@ -660,4 +672,127 @@ test('scan: a plan file that starts with a UTF-8 BOM is read', (t) => {
   const r = call(['scan', path, '--now', NOW]);
   assert.equal(r.code, 0, r.err);
   assert.deepEqual(r.json.agents.map((a) => [a.id, a.overdue, a.action]), [['late', true, 'stop']]);
+});
+
+// --- #241: the agent's own time, its tests not counted -------------------------------------------------------------
+
+// The test-run log as its format says: one JSON object per line in `<git dir>/sorry-matt-test-runs.jsonl`, written
+// here by hand, not through the script's own writer.
+const testLog = (gitDir, ...events) =>
+  writeFileSync(join(gitDir, 'sorry-matt-test-runs.jsonl'), `${events.map((e) => (typeof e === 'string' ? e : JSON.stringify({ format: 'sorry-matt/test-run@1', ...e }))).join('\n')}\n`);
+const started = (id, at, limit = 60) => ({ event: 'start', id, at, limit, command: 'node --test scripts/x.test.mjs' });
+const ended = (id, at, exit = 0) => ({ event: 'end', id, at, exit, timedOut: false });
+// A fix agent assigned in `dir` at 11:00 with the 20-minute timeout-fix: due at 11:20 when it runs no tests.
+const fixAgent = (dir, extra = {}) => {
+  const r = record(dir, '2026-03-10T11:00:00Z', '20');
+  return { id: 'fix-1', assigned: r.assigned, limit: r.limit, deadline: r.deadline, extended: r.extended, fingerprint: r.fingerprint, worktree: dir, ...extra };
+};
+const judged = (a) => [a.overdue, a.action, a.testing, a.testSeconds, a.due];
+
+test('#241 scan: the fix is done fast and its test runs past timeout-fix → not stopped while the test runs', (t) => {
+  const dir = repo(t);
+  const agent = fixAgent(dir);
+  git(dir, 'commit', '-q', '--allow-empty', '-m', 'the fix, at once');
+  testLog(join(dir, '.git'), started('r1', '2026-03-10T11:05:00Z', 60));
+  const r = scanOf(t, { agents: [agent] }, NOW);
+  // 11:05 to 12:00 is test time: the agent's own clock stands at 5 of its 20 minutes
+  assert.deepEqual(judged(r.agents[0]), [false, null, true, 3300, '2026-03-10T12:15:00Z']);
+  assert.equal(r.agents[0].deadline, '2026-03-10T11:20:00Z', 'the recorded deadline is not rewritten');
+  assert.deepEqual(r.fallback, { deadline: '2026-03-10T12:15:00Z', seconds: 900, scheduleWakeup: 900 });
+});
+
+test('#241 scan: a finished test run is taken off the clock; past the deadline plus that time, no progress → stop', (t) => {
+  const dir = repo(t);
+  const agent = fixAgent(dir);
+  testLog(join(dir, '.git'), started('r1', '2026-03-10T11:05:00Z'), ended('r1', '2026-03-10T11:50:00Z'));
+  assert.deepEqual(judged(scanOf(t, { agents: [agent] }, '2026-03-10T12:05:00Z').agents[0]), [false, null, false, 2700, '2026-03-10T12:05:00Z']);
+  assert.deepEqual(judged(scanOf(t, { agents: [agent] }, '2026-03-10T12:05:01Z').agents[0]), [true, 'stop', false, 2700, '2026-03-10T12:05:00Z']);
+});
+
+test('#241 scan: the fix itself over timeout-fix is still overdue and handled as before', (t) => {
+  const dir = repo(t);
+  // no tests at all: overdue at 11:20:01
+  assert.deepEqual(judged(scanOf(t, { agents: [fixAgent(dir)] }, '2026-03-10T11:20:01Z').agents[0]), [true, 'stop', false, 0, '2026-03-10T11:20:00Z']);
+  // a five-minute test moves the deadline by five minutes, no more
+  testLog(join(dir, '.git'), started('r1', '2026-03-10T11:05:00Z'), ended('r1', '2026-03-10T11:10:00Z'));
+  const agent = fixAgent(dir);
+  assert.deepEqual(judged(scanOf(t, { agents: [agent] }, '2026-03-10T11:26:00Z').agents[0]), [true, 'stop', false, 300, '2026-03-10T11:25:00Z']);
+  // with progress, an overdue fix is extended once, as before
+  put(dir, 'wip.txt', 'half done\n');
+  const [a] = scanOf(t, { agents: [agent] }, '2026-03-10T11:26:00Z').agents;
+  assert.deepEqual([a.action, a.deadline, a.due, a.extended], ['extend', '2026-03-10T11:46:00Z', '2026-03-10T11:46:00Z', 'yes']);
+});
+
+test('#241 scan: each assignment is timed on its own — test runs before it was assigned do not count', (t) => {
+  const dir = repo(t);
+  testLog(
+    join(dir, '.git'),
+    started('implementing', '2026-03-10T10:00:00Z'),
+    ended('implementing', '2026-03-10T10:50:00Z'),
+    started('straddles', '2026-03-10T10:55:00Z'),
+    ended('straddles', '2026-03-10T11:05:00Z'),
+  );
+  assert.deepEqual(judged(scanOf(t, { agents: [fixAgent(dir)] }, '2026-03-10T11:26:00Z').agents[0]), [true, 'stop', false, 300, '2026-03-10T11:25:00Z']);
+});
+
+test('#241 scan: an extended agent counts test time from its extension, not from its assignment', (t) => {
+  const dir = repo(t);
+  // extended at 11:30 to 11:50: only 11:30 to 11:40 of the 11:20 to 11:40 run comes after it
+  const agent = fixAgent(dir, { deadline: '2026-03-10T11:50:00Z', extended: 'yes' });
+  testLog(join(dir, '.git'), started('r1', '2026-03-10T11:20:00Z'), ended('r1', '2026-03-10T11:40:00Z'));
+  assert.deepEqual(judged(scanOf(t, { agents: [agent] }, '2026-03-10T11:59:00Z').agents[0]), [false, null, false, 600, '2026-03-10T12:00:00Z']);
+  assert.deepEqual(judged(scanOf(t, { agents: [agent] }, '2026-03-10T12:00:01Z').agents[0]), [true, 'stop', false, 600, '2026-03-10T12:00:00Z']);
+});
+
+test('#241 scan: two test runs at once count once', (t) => {
+  const dir = repo(t);
+  testLog(join(dir, '.git'), started('a', '2026-03-10T11:05:00Z'), started('b', '2026-03-10T11:10:00Z'), ended('a', '2026-03-10T11:15:00Z'), ended('b', '2026-03-10T11:20:00Z'));
+  assert.deepEqual(judged(scanOf(t, { agents: [fixAgent(dir)] }, '2026-03-10T11:34:00Z').agents[0]), [false, null, false, 900, '2026-03-10T11:35:00Z']);
+});
+
+test('#241 scan: a test with no end past its own limit stops counting at the limit and is not running', (t) => {
+  const dir = repo(t);
+  testLog(join(dir, '.git'), started('killed', '2026-03-10T11:05:00Z', 10));
+  assert.deepEqual(judged(scanOf(t, { agents: [fixAgent(dir)] }, '2026-03-10T11:40:00Z').agents[0]), [true, 'stop', false, 600, '2026-03-10T11:30:00Z']);
+});
+
+test('#241 scan: a test started after the clock ran out is not stopped while it runs; the fallback is its limit', (t) => {
+  const dir = repo(t);
+  testLog(join(dir, '.git'), started('late', '2026-03-10T11:30:00Z', 45));
+  const r = scanOf(t, { agents: [fixAgent(dir)] }, '2026-03-10T11:40:00Z');
+  assert.deepEqual(judged(r.agents[0]), [false, null, true, 600, '2026-03-10T11:30:00Z']);
+  assert.deepEqual(r.fallback, { deadline: '2026-03-10T12:15:00Z', seconds: 2100, scheduleWakeup: 2100 });
+  // the test over, the clock still out and no progress: stop
+  testLog(join(dir, '.git'), started('late', '2026-03-10T11:30:00Z', 45), ended('late', '2026-03-10T11:50:00Z', 1));
+  assert.deepEqual(judged(scanOf(t, { agents: [fixAgent(dir)] }, '2026-03-10T11:51:00Z').agents[0]), [true, 'stop', false, 1200, '2026-03-10T11:40:00Z']);
+});
+
+test('#241 scan: lines that are not test-run events, and an end without a start, are skipped', (t) => {
+  const dir = repo(t);
+  testLog(
+    join(dir, '.git'),
+    'not json',
+    { event: 'start', id: 'no-limit', at: '2026-03-10T11:01:00Z' },
+    JSON.stringify({ format: 'other', event: 'start', id: 'x', at: '2026-03-10T11:01:00Z', limit: 60 }),
+    ended('orphan', '2026-03-10T11:30:00Z'),
+    started('r1', '2026-03-10T11:05:00Z'),
+    ended('r1', '2026-03-10T11:15:00Z'),
+  );
+  assert.deepEqual(judged(scanOf(t, { agents: [fixAgent(dir)] }, '2026-03-10T11:29:00Z').agents[0]), [false, null, false, 600, '2026-03-10T11:30:00Z']);
+});
+
+test("#241: startTestRun and endTestRun write a linked worktree's log in its git dir, outside the working tree", (t) => {
+  const dir = repo(t);
+  const wt = join(scratch(t), 'linked');
+  git(dir, 'worktree', 'add', '-q', '-b', 'side', wt);
+  const agent = fixAgent(wt);
+  const id = startTestRun(wt, { command: 'node --test scripts/slow.test.mjs', limit: 60, now: Date.parse('2026-03-10T11:05:00Z') });
+  assert.equal(git(wt, 'status', '--porcelain'), '', 'the log is not in the working tree');
+  const gitDir = git(wt, 'rev-parse', '--absolute-git-dir').trim();
+  assert.equal(readFileSync(join(gitDir, 'sorry-matt-test-runs.jsonl'), 'utf8').split('\n').filter(Boolean).length, 1);
+  assert.deepEqual(judged(scanOf(t, { agents: [agent] }, NOW).agents[0]), [false, null, true, 3300, '2026-03-10T12:15:00Z']);
+  endTestRun(wt, id, { exit: 0, now: Date.parse('2026-03-10T11:45:00Z') });
+  assert.deepEqual(testTime(wt, Date.parse('2026-03-10T11:00:00Z'), Date.parse('2026-03-10T11:50:00Z')), { seconds: 2400, running: [] });
+  assert.deepEqual(judged(scanOf(t, { agents: [agent] }, '2026-03-10T11:50:00Z').agents[0]), [false, null, false, 2400, '2026-03-10T12:00:00Z']);
+  assert.deepEqual(judged(scanOf(t, { agents: [{ ...agent, worktree: dir }] }, '2026-03-10T11:50:00Z').agents[0]).slice(2, 4), [false, 0], 'another worktree has a log of its own');
 });

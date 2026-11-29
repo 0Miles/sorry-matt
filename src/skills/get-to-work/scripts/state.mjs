@@ -109,9 +109,10 @@
 //                                                          // state; waitingOn names none twice (the stackParent
 //                                                          // may be in it too); all three missing in an older
 //                                                          // file: read as null, null, []
-//         (load() fills in what an older file lacks — tracker, and a ticket's leftForHuman, pr, stackParent and
-//         waitingOn — with what it reads as, so no reader needs a fallback; a write leaves out again each one it
-//         filled in that still holds that value, so it keeps an older file as it was; #218)
+//         (load() fills in what an older file lacks — tracker, usage's agentTime (#241), and a ticket's
+//         leftForHuman, pr, stackParent and waitingOn — with what it reads as, so no reader needs a fallback; a
+//         write leaves out again each one it filled in that still holds that value, so it keeps an older file as
+//         it was; #218)
 //         "merges": [{ "sha", "at" }],                     // every merge of the ticket, `-ci` merges included
 //         "reason": "<why stuck or awaiting ruling>" | null,
 //         "history": [{ "from", "to", "at", "reason" }],
@@ -122,6 +123,10 @@
 //                "noProgress": <n>, "snapshot": { "tips", "terminal" } | null,
 //                "reviewRounds", "fixRounds", "fullVerifications", "sendBacks", "timeoutExtensions",
 //                "timeoutStops", "compactions": <n>,
+//                "agentTime": { "implementing": { "workSeconds", "testSeconds" }, "fixing": { … } },   // #241: the
+//                                                          // time of the agents released in that stage (a line's
+//                                                          // ci-fix: fixing), its tests apart; missing in an older
+//                                                          // file: zeros
 //                "sleepTask": "<task id>" | null, "tokens": <n> | null },   // tokens null: unknown
 //     "stop": null | { "at", "stoppedBy": [<limit>], "usage": { "rounds", "spawns", "hours" }, "note" } }
 //
@@ -269,7 +274,10 @@
 //             extended. One call per agent, naming every ticket it covers: usage `timeoutExtensions` + 1, and + 1 on
 //             each ticket named (#156) that has a count; an imported ticket whose seed gave none keeps none (#171).
 //   release   The agent reported or was stopped: deadline null. `--stopped` (one call per agent) adds one to
-//             usage `timeoutStops`. `agent`, `extend` and `release` take `--line` in place of tickets for a line's
+//             usage `timeoutStops`. For an agent in implementing or fixing (and a line's), the time from its
+//             assignment to now goes into usage `agentTime` of that stage: the time its test runs took in that
+//             window (deadline.mjs `testTime`, the worktree's test-run log) as testSeconds, the rest as workSeconds;
+//             an agent covering several tickets once (#241). `agent`, `extend` and `release` take `--line` in place of tickets for a line's
 //             assignment.
 //   ci        Records a `ci.mjs verdict` output for its branch. An empty `no-run` read with `--dispatch` counts one
 //             dispatch point (once per value of usage `rounds`); any other verdict resets the count. At a count of
@@ -308,6 +316,7 @@ import { closeSync, existsSync, openSync, readFileSync, renameSync, statSync, un
 import { resolve } from 'node:path';
 import { UsageError, TRACKERS as CLI_TRACKERS, failure, run as exec, runIfEntry } from './cli.mjs';
 import { GATES, TARGETS, runGate, deliveryProblem } from './gates.mjs';
+import { testTime } from './deadline.mjs';
 
 // The sensitive paths of docs/agents/commands.md name each constant from FORMAT to FINDING_COUNTS and each function of
 // "the shape" and "the stage rules" below (#152): a change there makes prove-it's review tier full. A new constant
@@ -369,6 +378,8 @@ export const profileOf = (state) => ({ ...PROFILE_DEFAULTS, integrate: integrate
 const VERDICTS = ['query-failed', 'no-run', 'red', 'running', 'cancelled', 'green'];
 const LOCAL_REASONS = ['no-origin', 'ci-not-covering', 'no-verdict'];
 const ADDABLE = ['fullVerifications', 'compactions'];
+// #241: the stages whose agents' time usage keeps as work and test time apart (a line's ci-fix counts as fixing)
+const AGENT_TIME_STAGES = ['implementing', 'fixing'];
 const COUNTERS = ['reviewRounds', 'fixRounds', 'fullVerifications', 'sendBacks', 'timeoutExtensions', 'timeoutStops', 'compactions'];
 /** A review's finding counts (#156), each a count of its report's `counts:` line. */
 export const FINDING_COUNTS = ['candidates', 'confirmed', 'invalid', 'blocking'];
@@ -412,7 +423,7 @@ function count(text, where) {
 // ---- the shape -----------------------------------------------------------------------------------------------------
 
 /**
- * The fields a state from before them lacks, with what they read as (#143, #188, #196, #218, #219; #228). The one
+ * The fields a state from before them lacks, with what they read as (#143, #188, #196, #218, #219, #241; #228). The one
  * mechanism for an older file (#228): a new field an older file can lack is added here, load() fills it in before
  * check() runs, and check() takes the field as always present; a write leaves out again each one it filled in that
  * still holds that value, so it keeps an older file as it was. Optional by design — a field whose absence means
@@ -425,6 +436,7 @@ const OLDER_FILE_DEFAULTS = Object.freeze({
   line: { assignment: null },
   ticket: { leftForHuman: null, pr: null, prBase: null, stackParent: null, waitingOn: [] },
   timeoutReassignments: { 'in-review': 0 },
+  usage: { agentTime: { implementing: { workSeconds: 0, testSeconds: 0 }, fixing: { workSeconds: 0, testSeconds: 0 } } },
 });
 /** Each object load() filled a field into → { field: the default's JSON }; save leaves those still at it out. */
 const filled = new WeakMap();
@@ -440,6 +452,7 @@ function fillIn(state) {
   };
   fill(state, OLDER_FILE_DEFAULTS.state);
   if (!isObject(state)) return;
+  fill(state.usage, OLDER_FILE_DEFAULTS.usage);
   if (isObject(state.lines)) for (const l of Object.values(state.lines)) fill(l, OLDER_FILE_DEFAULTS.line);
   if (isObject(state.tickets)) {
     for (const t of Object.values(state.tickets)) {
@@ -465,6 +478,7 @@ const newUsage = () => ({
   timeoutExtensions: 0,
   timeoutStops: 0,
   compactions: 0,
+  agentTime: Object.fromEntries(AGENT_TIME_STAGES.map((s) => [s, { workSeconds: 0, testSeconds: 0 }])),
   sleepTask: null,
   tokens: null,
 });
@@ -649,6 +663,11 @@ function check(state, bad) {
   need(typeof u.waitingSeconds === 'number' && u.waitingSeconds >= 0, 'usage.waitingSeconds', 'is not seconds');
   for (const k of ['spawns', 'rounds', 'noProgress', ...COUNTERS]) need(isCount(u[k]), `usage.${k}`, 'is not a count');
   need(u.tokens === null || isCount(u.tokens), 'usage.tokens', 'is not a count or null');
+  need(
+    isObject(u.agentTime) && AGENT_TIME_STAGES.every((s) => isObject(u.agentTime[s]) && isCount(u.agentTime[s].workSeconds) && isCount(u.agentTime[s].testSeconds)),
+    'usage.agentTime',
+    `is not { workSeconds, testSeconds } for each of ${AGENT_TIME_STAGES.join(', ')}`,
+  );
   need(u.sleepTask === null || isText(u.sleepTask), 'usage.sleepTask', 'is not a task id or null');
   need(u.snapshot === null || (isObject(u.snapshot) && isObject(u.snapshot.tips) && Array.isArray(u.snapshot.terminal)), 'usage.snapshot', 'is not { tips, terminal } or null');
   need(state.stop === null || (isObject(state.stop) && Array.isArray(state.stop.stoppedBy)), 'stop', 'is not { stoppedBy, … } or null');
@@ -1444,6 +1463,23 @@ function release(path, rest, flags, ctx) {
   return update(path, ctx.now, (state) => {
     const { holders, out } = holdersOf(state, rest, flags);
     inFlight(holders);
+    // #241: an implementation or fix agent's time, from its assignment to now, as work and test time apart; one
+    // agent covering several tickets is timed once
+    const timed = new Set();
+    for (const { holder } of holders) {
+      const a = holder.assignment;
+      const stage = flags.line === undefined ? holder.stage : 'fixing';
+      const key = `${a.agentId}|${a.assigned}|${a.worktree}`;
+      if (!AGENT_TIME_STAGES.includes(stage) || a.worktree === null || timed.has(key)) continue;
+      timed.add(key);
+      const from = Date.parse(a.assigned);
+      const to = Date.parse(ctx.now);
+      const total = Math.max(0, Math.round((to - from) / 1000));
+      const test = Math.min(total, testTime(a.worktree, from, to, ctx.read).seconds);
+      const used = state.usage.agentTime[stage];
+      used.workSeconds += total - test;
+      used.testSeconds += test;
+    }
     for (const { holder } of holders) holder.assignment.deadline = null;
     if (flags.stopped) state.usage.timeoutStops += 1;
     return out();

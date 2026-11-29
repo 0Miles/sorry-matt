@@ -5,7 +5,7 @@
 import './git-env.mjs'; // first: the git processes below skip automatic maintenance
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { spawn } from 'node:child_process';
@@ -980,6 +980,100 @@ test('local verification records: one per SHA, rendered as ledger lines', (t) =>
   assert.deepEqual(r.ok('resume').lines[LINE].local, [`local: ${LINE} ${SHA1} red no-origin`, `local: ${LINE} ${SHA2} green no-verdict`]);
   assert.equal(r.cmd('local', LINE, 'abc1234', 'green', 'no-origin').code, 2, 'a short SHA is bad input');
   r.refused(/not an integration branch/, 'local', 'nope', SHA1, 'green', 'no-origin');
+});
+
+// ---- #241: the agent's work time and its test time, apart ----------------------------------------------------------
+
+/** A directory standing for a worktree whose git dir is `<it>/.git`, with the test-run log its format describes. */
+function worktreeWithTests(r, name, ...runs) {
+  const wt = join(r.dir, name);
+  mkdirSync(join(wt, '.git'), { recursive: true });
+  const lines = runs.flatMap(([id, start, end]) => [
+    { format: 'sorry-matt/test-run@1', event: 'start', id, at: start, limit: 60, command: 'node --test x' },
+    ...(end ? [{ format: 'sorry-matt/test-run@1', event: 'end', id, at: end, exit: 0, timedOut: false }] : []),
+  ]);
+  writeFileSync(join(wt, '.git', 'sorry-matt-test-runs.jsonl'), lines.map((l) => `${JSON.stringify(l)}\n`).join(''));
+  return wt;
+}
+const recordAt = (r, name, at, limit) => r.file(name, deadlineOut(r, ['record', '--worktree', process.cwd(), '--limit', String(limit), '--now', at]));
+const ZERO_TIME = { workSeconds: 0, testSeconds: 0 };
+
+test('#241: release records the work and the test time of the implementation and of each fix round apart', (t) => {
+  const r = run(t);
+  assert.deepEqual(r.state().usage.agentTime, { implementing: ZERO_TIME, fixing: ZERO_TIME }, 'a new state starts at zero');
+  const wt = worktreeWithTests(
+    r,
+    'wt',
+    ['before', '2026-03-10T10:00:00Z', '2026-03-10T10:30:00Z'], // before the implementer was assigned: not its time
+    ['impl', '2026-03-10T11:05:00Z', '2026-03-10T11:15:00Z'],
+    ['fix-1', '2026-03-10T12:05:00Z', '2026-03-10T12:35:00Z'], // longer than timeout-fix itself
+    ['fix-2', '2026-03-10T13:10:00Z'], // still running when the second fix agent is stopped
+  );
+  at(r, '#1', 'implementing');
+  r.ok('assign', '#1', '--record', recordAt(r, 'i.json', '2026-03-10T11:00:00Z', 30), '--type', 'sorry-matt:implementer', '--worktree', wt);
+  r.ok('release', '#1', '--now', '2026-03-10T11:40:00Z');
+  assert.deepEqual(r.state().usage.agentTime, { implementing: { workSeconds: 1800, testSeconds: 600 }, fixing: ZERO_TIME });
+
+  r.ok('stage', 'in-review', '#1');
+  r.ok('review', '#1', '--mode', 'initial', '--verdict', 'fix', '--findings', 'F1');
+  r.ok('stage', 'fixing', '#1');
+  r.ok('assign', '#1', '--record', recordAt(r, 'f1.json', '2026-03-10T12:00:00Z', 20), '--type', 'sorry-matt:implementer', '--worktree', wt);
+  r.ok('release', '#1', '--now', '2026-03-10T12:40:00Z');
+  assert.deepEqual(r.state().usage.agentTime.fixing, { workSeconds: 600, testSeconds: 1800 }, 'the first fix round from its own assignment on');
+
+  r.ok('assign', '#1', '--record', recordAt(r, 'f2.json', '2026-03-10T13:00:00Z', 20), '--type', 'sorry-matt:implementer', '--worktree', wt);
+  r.ok('release', '#1', '--stopped', '--now', '2026-03-10T13:30:00Z');
+  const u = r.state().usage;
+  assert.deepEqual(u.agentTime, { implementing: { workSeconds: 1800, testSeconds: 600 }, fixing: { workSeconds: 600 + 600, testSeconds: 1800 + 1200 } });
+  assert.equal(u.timeoutStops, 1);
+  assert.equal(r.ok('show').revision, r.state().revision, 'the state still checks');
+});
+
+test("#241: one agent on several tickets is timed once; a line's fix agent counts as fixing; other stages are not timed", (t) => {
+  const r = run(t);
+  const wt = worktreeWithTests(r, 'wt', ['x', '2026-03-10T11:10:00Z', '2026-03-10T11:20:00Z']);
+  r.ok('add', '#1', '#2', '--line', LINE);
+  for (const id of ['#1', '#2']) r.ok('set', id, '--snapshot', SNAP);
+  r.ok('stage', 'implementing', '#1', '#2');
+  r.ok('assign', '#1', '#2', '--record', recordAt(r, 'i.json', '2026-03-10T11:00:00Z', 30), '--type', 'sorry-matt:implementer', '--worktree', wt);
+  r.ok('release', '#1', '#2', '--now', '2026-03-10T11:30:00Z');
+  assert.deepEqual(r.state().usage.agentTime.implementing, { workSeconds: 1200, testSeconds: 600 });
+
+  r.ok('assign', '--line', LINE, '--record', recordAt(r, 'c.json', '2026-03-10T11:00:00Z', 20), '--type', 'general-purpose', '--worktree', wt);
+  r.ok('release', '--line', LINE, '--now', '2026-03-10T11:25:00Z');
+  assert.deepEqual(r.state().usage.agentTime.fixing, { workSeconds: 900, testSeconds: 600 });
+
+  // the review host (in-review) and an expansion agent: neither is an implementation or a fix
+  r.ok('stage', 'in-review', '#1');
+  r.ok('assign', '#1', '--record', recordAt(r, 'rv.json', '2026-03-10T11:00:00Z', 60), '--type', 'general-purpose', '--worktree', wt);
+  r.ok('release', '#1', '--now', '2026-03-10T11:50:00Z');
+  r.ok('add', '#3', '--line', LINE);
+  r.ok('stage', 'expanding', '#3');
+  r.ok('assign', '#3', '--record', r.file('e.json', deadlineOut(r, ['record', '--expansions', '#3=0', '--limit', '15', '--now', NOW])), '--type', 'sorry-matt:expander');
+  r.ok('release', '#3');
+  assert.deepEqual(r.state().usage.agentTime, { implementing: { workSeconds: 1200, testSeconds: 600 }, fixing: { workSeconds: 900, testSeconds: 600 } });
+});
+
+test('#241: a worktree with no test-run log is all work time', (t) => {
+  const r = run(t);
+  at(r, '#1', 'implementing');
+  r.ok('assign', '#1', '--record', recordAt(r, 'i.json', '2026-03-10T11:00:00Z', 30), '--type', 'sorry-matt:implementer', '--worktree', join(r.dir, 'gone'));
+  r.ok('release', '#1', '--now', '2026-03-10T11:10:00Z');
+  assert.deepEqual(r.state().usage.agentTime.implementing, { workSeconds: 600, testSeconds: 0 });
+});
+
+test('#241: an older file without usage.agentTime reads it as zero and keeps it out on a write; a bad one is not a state file', (t) => {
+  const r = run(t);
+  const s = r.state();
+  delete s.usage.agentTime;
+  writeFileSync(r.path, JSON.stringify(s));
+  assert.deepEqual(r.ok('show').usage.agentTime, { implementing: ZERO_TIME, fixing: ZERO_TIME });
+  r.ok('usage', '--sleep-task', 'none');
+  assert.equal('agentTime' in r.state().usage, false, 'a filled-in default stays out of the file');
+  for (const bad of ['x', { implementing: ZERO_TIME }, { implementing: ZERO_TIME, fixing: { workSeconds: -1, testSeconds: 0 } }]) {
+    writeFileSync(r.path, JSON.stringify({ ...s, usage: { ...s.usage, agentTime: bad } }));
+    assert.equal(r.cmd('show').code, 1, JSON.stringify(bad));
+  }
 });
 
 // ---- usage and stopping ------------------------------------------------------------------------------------------
