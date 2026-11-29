@@ -149,8 +149,7 @@ export function summarize(records) {
 // The watcher of one command (a test here, a check of verify.mjs). It runs in a child `node -e`, never in this
 // module: its source is sent as text, so it is CommonJS and uses nothing from outside itself. fd 3 is the log. It
 // starts the command with the log as stdout and stderr, kills its process tree when it outlives `limitMs` or the log
-// stops growing for `idleMs`, and
-// prints one JSON line: { status, signal } | { timeout: 'limit' | 'idle' } | { error }.
+// stops growing for `idleMs`, and prints one JSON line: { status, signal } | { timeout: 'limit' | 'idle' } | { error }.
 function watch({ command, cwd, shell, limitMs, idleMs }) {
   const { spawn, spawnSync } = require('node:child_process');
   const { fstatSync } = require('node:fs');
