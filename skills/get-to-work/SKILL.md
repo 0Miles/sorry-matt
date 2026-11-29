@@ -173,6 +173,15 @@ Each wake-up:
    none. On every wake-up, check whether its log is still growing; past the bound or idle for 10 minutes, kill its
    whole process tree (on Windows `taskkill /PID <pid> /T /F`, elsewhere its process group) and record it in the
    ledger as a timeout, with the command and the log path — not as a red light.
+   **The agents' tests** (#242) each have their own time limit: every test command an implementation, fix or review
+   agent runs goes through [`scripts/run-test.mjs`](scripts/run-test.mjs), the full command written out in its spawn
+   file, bounded by `budget: timeout-test` (10 minutes without that line). A test past it has its whole process tree
+   killed and gets one "test timeout, skipped" line in the ticket's status record (the command, the limit, the time
+   it ran, the log path, the SHA at the time), and the agent goes on with the rest: not a red light, and not an agent
+   timeout. An assertion failure is a red light as ever. Each ticket has one test record (`tick/tests/<ticket>.jsonl`):
+   tick carries the tests whose latest run timed out into the review's spawn file, the ticket-level PR body and the
+   finish's `wrap-up` (`meta.untested`). When every test at the latest SHA timed out there is no verification result:
+   `record` refuses green and fixed; record blocked (awaiting ruling).
 
 `record` exiting 3 is a refusal: the result fails the state's guards. Act on the message; never force it another way.
 

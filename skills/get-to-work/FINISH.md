@@ -89,7 +89,9 @@ Then deliver each line by mode:
      merge listed apart; what changed — gathered by running `git log --format=%B <range>` once per `range`, never by
      searching commits for the ticket number (another ticket's commit body mentioning it would be swept in); the
      status-record link; for a `resolved` merge, its `remergeDiff` command and a note that it can only be seen locally
-     (git 2.36 or later); the send-back count; and `Closes #N` at the end.
+     (git 2.36 or later); the send-back count; the **unverified (test timeout)** tests (#242: the `untested` of
+     `node scripts/run-test.mjs summary --record <run dir>/tick/tests/<ticket>.jsonl`, left out when there are none);
+     and `Closes #N` at the end.
      A bundle (#205, the state's `members`) is one section: its title lists every ticket of it, the lead first, then
      each ticket's title and its criteria, and the section ends with one `Closes #N` line per ticket.
   3. **Line-level commits**: each of `lineCommits` with its link and purpose, a conflict resolution with its
@@ -135,7 +137,9 @@ ticket's send-back count, each row pointing to its status record; each member of
 lead's end state, merge SHA and status record, and says which bundle it is in), **this run's metrics and budget** (the state's
 `usage`, with `stop` after a stop) with the **spawn breakdown**, the authorization outcomes (ledger field 5), the
 **lines that skipped the simplify pass** (the `wrap-up`'s `meta.simplifySkipped`, each with its reason; left out when
-there are none), and the list of raw tickets filed during the run, asking the user to run `/triage`. The spawn breakdown is `byType` and
+there are none), the **unverified (test timeout) tests** (the `wrap-up`'s `meta.untested`: per ticket, the test
+commands whose latest run timed out and has no result; left out when there are none), and the list of raw tickets
+filed during the run, asking the user to run `/triage`. The spawn breakdown is `byType` and
 `byTicket` of `scripts/spawns.mjs <ledger directory>/<run>.counters.json`, attached as they are; with no counters file,
 or a non-zero exit, say this run has no spawn breakdown and why, never an estimate. Then write each ticket of the run as
 one row of the cross-run retro record (#156):

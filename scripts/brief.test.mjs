@@ -58,6 +58,8 @@ function implementValues(dir, overrides = {}) {
     bodyFile: put(dir, 'body.md', '﻿Widgets body\r\n## Scope\r\nmake it\r\n'),
     sendBackFile: null,
     acceptance: 'criteria',
+    testLimit: 15,
+    testRecord: join(dir, 'tests', '72.jsonl'),
     ...overrides,
   };
 }
@@ -308,6 +310,8 @@ function reviewValues(dir, overrides = {}) {
     reviewer: 'primary',
     scratchpad: join(dir, 'scratch', '72'),
     tier: null,
+    testLimit: 15,
+    testRecord: join(dir, 'tests', '72.jsonl'),
     ...overrides,
   };
 }
@@ -378,7 +382,7 @@ test('#138: the dist copy writes the English REVIEWER.md rules with the same val
 });
 
 test('#138: review refuses missing or malformed values (2) and a checks report with no targeted checks line (1)', (t) => {
-  for (const key of ['out', 'mode', 'root', 'tracker', 'repo', 'ticket', 'bodyFile', 'statusRecord', 'snapshot', 'against', 'fixedPoint', 'branch', 'checksReport', 'ci', 'previous', 'reviewer', 'scratchpad', 'tier']) {
+  for (const key of ['out', 'mode', 'root', 'tracker', 'repo', 'ticket', 'bodyFile', 'statusRecord', 'snapshot', 'against', 'fixedPoint', 'branch', 'checksReport', 'ci', 'previous', 'reviewer', 'scratchpad', 'tier', 'testLimit', 'testRecord']) {
     const dir = scratch(t);
     const values = reviewValues(dir);
     delete values[key];
@@ -387,7 +391,7 @@ test('#138: review refuses missing or malformed values (2) and a checks report w
     assert.match(r.err, new RegExp(`missing ${key}`));
     assert.equal(existsSync(values.out), false);
   }
-  for (const overrides of [{ mode: 'final' }, { root: 'relative' }, { scratchpad: 'relative' }, { ci: 'maybe' }, { previous: 'yes' }, { mode: 'recheck', previous: false }, { tracker: 'jira' }, { ticket: 'my ticket.md' }, { reviewer: '' }])
+  for (const overrides of [{ mode: 'final' }, { root: 'relative' }, { scratchpad: 'relative' }, { ci: 'maybe' }, { previous: 'yes' }, { mode: 'recheck', previous: false }, { tracker: 'jira' }, { ticket: 'my ticket.md' }, { reviewer: '' }, { testLimit: 0 }, { testRecord: 'relative.jsonl' }])
     assert.equal(runReview(t, overrides).code, 2, JSON.stringify(overrides));
   for (const overrides of [(dir) => ({ checksReport: put(dir, 'r.md', 'ticket: #72\ncommit: abc\n') }), { bodyFile: '/no/such/body.md' }, { against: '/no/such/against.json' }, { checksReport: '/no/such/report.md' }]) {
     const r = runReview(t, overrides);
@@ -426,8 +430,58 @@ test('#139: review names the review tier and the judge output it comes from; a f
   assert.equal(runReview(t, { tier: 3 }).code, 2);
 });
 
+// #242: the agent copies the test runner from its spawn file; no `timeout` of its own to remember.
+const srcRunner = join(root, 'src/skills/get-to-work/scripts/run-test.mjs');
+const distRunner = join(root, 'skills/get-to-work/scripts/run-test.mjs');
+
+test('#242: implement writes the full test runner command: worktree, limit, test record and status record filled in', (t) => {
+  const r = runImplement(t);
+  assert.equal(r.code, 0, r.err);
+  const line = `- 測試執行：node "${srcRunner}" run --worktree "${r.values.worktree}" --limit 15 --record "${r.values.testRecord}" --status "github:acme/widgets#72" -- <test command>\n`;
+  assert.ok(r.brief.includes(line), `has ${JSON.stringify(line)} in\n${r.brief}`);
+  assert.ok(r.fallback.includes(line), 'the fallback too');
+  const dist = runImplement(t, {}, distMain);
+  assert.ok(dist.brief.includes(`- Test runner: node "${distRunner}" run --worktree "${dist.values.worktree}" --limit 15 --record "${dist.values.testRecord}" --status "github:acme/widgets#72" -- <test command>\n`), dist.brief);
+  // Local Markdown: the status record is the ticket file in the ticket worktree
+  const local = runImplement(t, (() => ({ snapshot: put(scratch(t), 'snap.json', { ...githubSnapshot, tracker: 'local', source: 'worktree', id: '.scratch/f/issues/03-a.md' }) }))());
+  assert.equal(local.code, 0, local.err);
+  assert.ok(local.brief.includes(`--status "local:${join(local.values.worktree, '.scratch/f/issues/03-a.md')}" -- <test command>`), local.brief);
+});
+
+test('#242: the runner command of a spawn file runs as written, once the test command is put in', (t) => {
+  const r = runImplement(t);
+  assert.equal(r.code, 0, r.err);
+  const command = r.brief.match(/^- 測試執行：(.*)$/m)[1].replace('<test command>', 'node -e "process.exit(3)"').replace(/ --status "[^"]*"/, '');
+  const p = spawnSync(command, { shell: true, encoding: 'utf8' });
+  assert.equal(p.status, 3, p.stderr);
+  const out = JSON.parse(p.stdout);
+  assert.deepEqual([out.result, out.exit, out.limit, out.record], ['fail', 3, 15, r.values.testRecord]);
+  assert.ok(existsSync(r.values.testRecord), 'the run is in the test record');
+});
+
+test('#242: review lists the tests whose latest run timed out as unverified, and names the test runner', (t) => {
+  const run = (command, result, sha) => ({ command, cwd: '/wt', result, exit: result === 'pass' ? 0 : null, signal: null, limit: 15, start: '2026-11-29T00:00:00Z', end: '2026-11-29T00:15:00Z', elapsed: 900, log: '/logs/a.log', sha });
+  const records = (dir, ...runs) => put(dir, 'tests/72.jsonl', runs.map((x) => JSON.stringify(x)).join('\n') + '\n');
+  const none = runReview(t);
+  assert.equal(none.code, 0, none.err);
+  assert.ok(none.brief.includes('- unverified (test timeout): none\n'), 'no test record: none');
+  assert.ok(none.brief.includes(`- test runner: node "${srcRunner}" run --worktree <the worktree the test runs in> --limit 15 --record "${none.values.testRecord}" --status "github:acme/widgets#72" -- <test command>\n`), none.brief);
+  const some = runReview(t, (dir) => ({ testRecord: records(dir, run('node --test a.test.mjs', 'timeout', 's1'), run('node --test b.test.mjs', 'pass', 's1')) }));
+  assert.ok(
+    some.brief.includes('- unverified (test timeout): these tests have no result (their latest run timed out and was skipped):\n  - `node --test a.test.mjs` — limit 15 min, ran 900 s, sha s1, log /logs/a.log\n'),
+    some.brief,
+  );
+  const all = runReview(t, (dir) => ({ testRecord: records(dir, run('node --test a.test.mjs', 'timeout', 's2')) }));
+  assert.match(all.brief, /^- unverified \(test timeout\): no verification result: every test at the latest SHA timed out\. these tests/m);
+  // Local Markdown: --status names the ticket file when the status record is a path; the dist copy has the same lines
+  const local = runReview(t, (dir) => ({ tracker: 'local', repo: undefined, ticket: '.scratch/f/issues/03-a.md', statusRecord: join(dir, 'repo', '.scratch/f/issues/03-a.md') }));
+  assert.ok(local.brief.includes(`--status "local:${local.values.statusRecord}" -- <test command>`), local.brief);
+  const dist = runReview(t, {}, distMain);
+  assert.ok(dist.brief.includes('- unverified (test timeout): none\n') && dist.brief.includes(`- test runner: node "${distRunner}" run`), dist.brief);
+});
+
 test('a missing required value exits 2 and writes nothing', (t) => {
-  for (const key of ['out', 'snapshot', 'worktree', 'branch', 'integration', 'bodyFile', 'sendBackFile', 'acceptance']) {
+  for (const key of ['out', 'snapshot', 'worktree', 'branch', 'integration', 'bodyFile', 'sendBackFile', 'acceptance', 'testLimit', 'testRecord']) {
     const dir = scratch(t);
     const values = implementValues(dir);
     delete values[key];
@@ -459,6 +513,9 @@ test('malformed values exit 2', (t) => {
     ['implement', { branch: '  ' }],
     ['implement', { acceptance: 'none' }],
     ['implement', { acceptance: null }],
+    ['implement', { testLimit: 1.5 }],
+    ['implement', { testLimit: '15' }],
+    ['implement', { testRecord: 'tests/72.jsonl' }],
     ['expand', { round: 0 }],
     ['expand', { round: '3' }],
     ['expand', { tracker: 'jira' }],
@@ -532,7 +589,7 @@ test('a template whose placeholders changed apart from the script exits 1 and wr
   // A copy of the script beside a template with one placeholder too many.
   const dir = scratch(t);
   const skill = join(dir, 'skill');
-  for (const name of ['brief.mjs', 'cli.mjs', 'spawns.mjs'])
+  for (const name of ['brief.mjs', 'cli.mjs', 'spawns.mjs', 'run-test.mjs'])
     put(skill, `scripts/${name}`, readFileSync(join(root, 'src/skills/get-to-work/scripts', name), 'utf8'));
   put(skill, 'EXPANDER.md', readFileSync(join(root, 'src/skills/get-to-work/EXPANDER.md'), 'utf8') + '\n- extra: {new placeholder}\n');
   const copy = await import(pathToFileURL(join(skill, 'scripts/brief.mjs')).href);
@@ -554,7 +611,7 @@ test('a template whose placeholders changed apart from the script exits 1 and wr
 // agents/ holding the given definitions.
 async function pluginCopy(dir, definitions) {
   const skill = join(dir, 'plugin', 'skills', 'get-to-work');
-  for (const name of ['brief.mjs', 'cli.mjs', 'spawns.mjs'])
+  for (const name of ['brief.mjs', 'cli.mjs', 'spawns.mjs', 'run-test.mjs'])
     put(skill, `scripts/${name}`, readFileSync(join(root, 'src/skills/get-to-work/scripts', name), 'utf8'));
   for (const name of ['IMPLEMENTER.md', 'EXPANDER.md']) put(skill, name, readFileSync(join(root, 'src/skills/get-to-work', name), 'utf8'));
   for (const [name, text] of Object.entries(definitions)) put(join(dir, 'plugin', 'agents'), name, text);

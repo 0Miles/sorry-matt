@@ -41,6 +41,9 @@ This review's values are below the last rule of this file (the labels `brief.mjs
   every ticket's criteria
 - `sibling scope`: `none`, or the file listing the run's other tickets not at an end state, which `prove-it` judges
   `covered` by
+- `test runner`: the `run-test.mjs` command every test command of this review goes through (#242), with the time
+  limit and the ticket's test record filled in; you name the worktree it runs in
+- `unverified (test timeout)`: `none`, or the tests whose latest run timed out and was skipped, which have no result
 
 ## 1. Host the review
 
@@ -54,8 +57,14 @@ is the host that spawned you. You spawn the finders, the architect (`full` tier 
   `verdict: stuck` with `block: none`, reason `no prove-it`.
 - A spawn the plugin's hook blocks over the budget: do not retry or take another route; the verdict is `stuck`, the
   reason `budget` and the hook's message.
+- Every test command you, or an agent you spawn, run goes through the `test runner`: put the worktree in and the test
+  command after `--` as you would type it, quotes included (each word reaches the test as one argument; a command
+  line with `&&`, pipes or redirects goes there as one quoted argument), and add no `timeout` of your own. A `result` of `timeout` is a test that has no result — not red, not a
+  finding by itself; a `fail` is red. Keep the test-timeouts block of the status record as it is when you write the
+  review block, and name in the review block what of the change only an `unverified (test timeout)` test would show.
 - Review only: do not change the ticket branch, commit, push, file tickets, or post PR comments. Your only writes are
-  the review block in the status record and the review files under the scratchpad.
+  the review block in the status record, the lines the test runner adds there, and the review files under the
+  scratchpad.
 
 ## 2. Report
 

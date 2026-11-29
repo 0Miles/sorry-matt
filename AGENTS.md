@@ -458,6 +458,12 @@ skill 之間也 reach 不到 —— 寫成「執行 <user-invoked skill>」的�
 | 凍結試算 | freeze trial |
 | 照做/等（凍結試算的選項） | go ahead / wait |
 | 續跑 run | continuation run |
+| 測試時限 | test time limit |
+| 測試執行(指令) | test runner |
+| 測試紀錄 | test record |
+| 測試超時、已跳過 | test timeout, skipped |
+| 未驗證（測試超時） | unverified (test timeout) |
+| 沒有驗證結果 | no verification result |
 
 ## 外部語義來源
 

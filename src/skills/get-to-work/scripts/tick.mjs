@@ -157,6 +157,15 @@
 //   record is the host's `state.mjs set --status-record` when there is one, else the ticket's comment that starts with
 //   `<!-- sorry-matt:status -->` (GitHub) or the ticket file in the ticket worktree (Local Markdown); the scratchpad
 //   is `<worktrees>/review/<ticket key>`; the reviewer is primary.
+//   The tests (#242): each ticket has one test record, `tick/tests/<ticket key>.jsonl` (run-test.mjs's header has its
+//   format), and every test command its agents run goes through run-test.mjs under the `timeout-test` limit. The
+//   implementation and review values files carry `testLimit` and `testRecord`, so both spawn files write out the full
+//   runner command (brief.mjs); so does the minimal reviewer's brief, with the tests whose latest run timed out
+//   ("unverified (test timeout)"). The collect of an implementation or fix round names the test record, and record
+//   green / fixed is refused (3) while every test at its latest SHA timed out: no verification result, record blocked.
+//   pr-open, pr-push and pr-merge --ready are given `--untested <test record>`, so the PR body's unverified section
+//   follows the record up to the merge (a fix round's and the review's timeouts too), and the wrap-up lists the
+//   untested tests per ticket (`meta.untested`, only when there are some).
 //   The review host has an assignment record like every other agent (#143): before its spawn, `deadline.mjs record` in
 //   the ticket worktree with the `timeout-review` limit and `state.mjs assign` (`--reassign` for the review handed out
 //   again after a timeout, its tag ending `-t`). Recorded with `--outcome` (it returned its report), the assignment is
@@ -353,7 +362,7 @@
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, statSync, writeFileSync, writeSync } from 'node:fs';
 import { constants as osConstants } from 'node:os';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { basename, dirname, join, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import { UsageError, TRACKERS, parseJson, failure, runIfEntry } from './cli.mjs';
@@ -362,6 +371,7 @@ import { main as deadlineMain } from './deadline.mjs';
 import { mergeCommand, ticketOwners } from './merges.mjs';
 import { description as roleDescription, fallbackPath, AGENT_TYPES, reportField } from './brief.mjs';
 import { MARKER } from './acceptance.mjs';
+import { parseRecords, runnerCommand, statusSpec, summarize, untestedLines } from './run-test.mjs';
 
 export const FORMAT = 'sorry-matt/tick@1';
 
@@ -408,6 +418,7 @@ export const LIMIT_DEFAULTS = Object.freeze({
   'timeout-merge': 15,
   'timeout-review': 60,
   'timeout-verify': 30, // each check of a local verification, minutes: verify.mjs --timeout (#215)
+  'timeout-test': 10, // each test command an agent runs, minutes: run-test.mjs --limit (#242)
   'wake-check': 20, // the fallback wake-up's longest wait, minutes
 });
 // The ledger's `budget: <name> <integer>` line, in the shape hooks/runs.mjs reads it.
@@ -830,6 +841,23 @@ function agentReportOk(deps, file) {
 }
 
 /**
+ * #242: the ticket's test record (run-test.mjs --record): every test command its implementation, fix and review agents
+ * ran, one record per ticket (a bundle's is its lead's).
+ */
+const testRecordFile = (c, id) => resolve(c.tick('tests', `${keyOf(id)}.jsonl`));
+/** #242: what a test record says (run-test.mjs summarize); a missing or unreadable one has no runs. */
+function testSummary(deps, file) {
+  try {
+    return summarize(deps.exists(file) ? parseRecords(deps.read(file)) : []);
+  } catch {
+    return summarize([]);
+  }
+}
+/** #242: the collect of a round a review or the queue follows: a round whose every test timed out is no green. */
+const NO_RESULT =
+  ' A round whose every test at its latest SHA timed out (run-test.mjs summary exits 5 on its test record) has no verification result: record blocked (awaiting ruling) with --value <reason>, not green or fixed.';
+
+/**
  * #238: `ruled` — the agent reported something awaiting a ruling, and the host ruled on it on the user's behalf
  * (a composed have-it-all-done run, ASKING.md section 4). The ruling is a file; the ticket goes back to the same agent.
  */
@@ -840,7 +868,7 @@ const COLLECT = {
   implementing: {
     outcomes: ['green', 'red', 'blocked', 'ruled'],
     what: (ids, report) =>
-      `Take the implementation agent's report for ${ids.join(', ')} (its summary and evidence paths, not the diff) and check close-out step 1: are the targeted checks it reports green? green: ${keepReport(report, 'green')}on to review; red: it goes back to the same agent; blocked: awaiting ruling, with --value <reason>.${RULED}`,
+      `Take the implementation agent's report for ${ids.join(', ')} (its summary and evidence paths, not the diff) and check close-out step 1: are the targeted checks it reports green? green: ${keepReport(report, 'green')}on to review; red: it goes back to the same agent; blocked: awaiting ruling, with --value <reason>.${NO_RESULT}${RULED}`,
     reference: [doc('SKILL.md', 'section 2, Close-out checks and review'), doc('agents/implementer.md', 'section 5, the report it returns')],
   },
   expanding: {
@@ -851,7 +879,7 @@ const COLLECT = {
   fixing: {
     outcomes: ['fixed', 'blocked', 'ruled'],
     what: (ids, report) =>
-      `Take the fix report for ${ids.join(', ')} and check its targeted checks and acceptance comparison are green. fixed: ${report ? keepReport(report, 'fixed') : ''}on to the recheck; blocked: awaiting ruling, with --value <reason>.${RULED}`,
+      `Take the fix report for ${ids.join(', ')} and check its targeted checks and acceptance comparison are green. fixed: ${report ? keepReport(report, 'fixed') : ''}on to the recheck; blocked: awaiting ruling, with --value <reason>.${NO_RESULT}${RULED}`,
     reference: [doc('SKILL.md', 'section 2, Batched fix')],
   },
   'in-review': {
@@ -930,7 +958,8 @@ function stepReports(c) {
       // #138: the report of a round a review follows, kept for that review's spawn file (one file per assignment)
       const reviewed = t0.stage === 'implementing' || (t0.stage === 'fixing' && c.profile.recheck);
       const agentReport = reviewed ? agentReportFile(c, ids[0], t0.assignment.assigned) : null;
-      const meta = { agent, stage: t0.stage, ...(agentReport ? { agentReport } : {}) };
+      const tested = t0.stage === 'implementing' || t0.stage === 'fixing'; // #242: its test record is checked at record
+      const meta = { agent, stage: t0.stage, ...(agentReport ? { agentReport } : {}), ...(tested ? { testRecord: testRecordFile(c, ids[0]) } : {}) };
       c.emit(judge(id, 'collect', spec.what(ids, agentReport), spec.outcomes, spec.reference, { tickets: ids, line: t0.line, meta, needs }));
       continue;
     }
@@ -1590,6 +1619,8 @@ function implementBrief(c, id, t, p, after) {
         bodyFile: bodyPath,
         sendBackFile: c.deps.exists(c.sendBack(id)) ? c.sendBack(id) : null,
         acceptance: acceptanceSource(c, id), // expand: skip with no criteria — the ticket text is the acceptance
+        testLimit: c.limits['timeout-test'], // #242: run-test.mjs, written out in the spawn file
+        testRecord: testRecordFile(c, id),
       },
       null,
       2,
@@ -1753,6 +1784,7 @@ function stepInReview(c, id, t) {
         `- Acceptance snapshot: ${c.acceptanceFile(id)}; the comparison with the ticket now: ${against}.`,
         ...(c.members(id).length ? [`- This is a bundle of ${c.group(id).join(', ')} (#205): review the whole diff once against every ticket's criteria; each criterion names its ticket.`] : []),
         `- A blocking finding is a criterion the change does not meet, or a defect it introduces that breaks behaviour. Style, taste and pre-existing problems are not findings.`,
+        ...minimalTests(c, id, t),
         '',
         'Report in at most 15 lines: `verdict: pass | fix`, then one line per finding: `<id>: <file:line> <what is wrong> <evidence>`.',
         `Write your full report to ${report}, and also return it as your reply. The fix round reads its findings from that file.`,
@@ -1774,6 +1806,26 @@ function stepInReview(c, id, t) {
     });
   }
   return proveItReview(c, id, t, { mode, tag, against, ag, previous: mode === 'recheck' || retrying, tier });
+}
+
+/**
+ * #242: the minimal reviewer's test lines: the runner every test command goes through, and the tests with no result
+ * (their latest run timed out). A test that timed out is no finding by itself; a criterion only it would show is.
+ */
+function minimalTests(c, id, t) {
+  const record = testRecordFile(c, id);
+  // the status record as the review host's values have it (statusRecordOf): on Local Markdown the ticket file, when
+  // its path is known (an absolute path: the host's own note, or the file in the ticket worktree)
+  const where = statusRecordOf(c, id, t);
+  const status = c.cfg.tracker === 'github' ? statusSpec('github', { repo: c.cfg.repo, id }) : isAbsolute(where) ? statusSpec('local', { file: where }) : null;
+  const runner = runnerCommand({ worktree: null, limit: c.limits['timeout-test'], record, status });
+  const untested = untestedLines(testSummary(c.deps, record).untested);
+  return [
+    `- Run every test command through \`${runner}\` (your command in place of <test command>, typed as you would, quotes included: each word reaches the test as one argument; a command line with &&, pipes or redirects goes there as one quoted argument): a test past its limit is killed, recorded and skipped — no result, not red; a test that fails is red.`,
+    untested.length
+      ? `- Unverified (test timeout): these tests have no result; say in your report what of the change only they would show.\n${untested.map((l) => `  ${l}`).join('\n')}`
+      : '- Unverified (test timeout): none.',
+  ];
 }
 
 /**
@@ -1862,6 +1914,8 @@ function proveItReview(c, id, t, { mode, tag, against, ag, previous, tier }) {
         tier: tier?.file ?? null,
         bundle: c.members(id).length ? c.group(id) : null,
         siblings: siblingScope(c, id, tag),
+        testLimit: c.limits['timeout-test'], // #242
+        testRecord: testRecordFile(c, id),
       },
       null,
       2,
@@ -2117,7 +2171,7 @@ function stepTicketPr(c) {
     if (t.pr === null) {
       const title = c.book.titles?.[id] ?? String(id);
       c.emit(
-        exec(`pr-open:${id}`, 'pr-open', ['node', js('integrate.mjs'), 'pr-open', c.path, id, '--title', title, '--base', c.cfg.base, '--repo', c.cfg.root], {
+        exec(`pr-open:${id}`, 'pr-open', ['node', js('integrate.mjs'), 'pr-open', c.path, id, '--title', title, '--base', c.cfg.base, '--untested', testRecordFile(c, id), '--repo', c.cfg.root], {
           stdout: c.tick('pr', `${keyOf(id)}-open.json`),
           tickets: [id],
           line: t.line,
@@ -2125,7 +2179,7 @@ function stepTicketPr(c) {
       );
     } else if (c.git.remote(t.branch) !== tip) {
       c.emit(
-        exec(`pr-push:${id}@${tip.slice(0, 12)}`, 'pr-push', ['node', js('integrate.mjs'), 'pr-push', c.path, id, '--repo', c.cfg.root], {
+        exec(`pr-push:${id}@${tip.slice(0, 12)}`, 'pr-push', ['node', js('integrate.mjs'), 'pr-push', c.path, id, '--untested', testRecordFile(c, id), '--repo', c.cfg.root], {
           stdout: c.tick('pr', `${keyOf(id)}-push-${tip.slice(0, 12)}.json`),
           tickets: [id],
           line: t.line,
@@ -2734,7 +2788,7 @@ function prAwaitCi(c, id, t) {
 /** pr-merge --ready (`gh pr ready` + merge-gate.mjs), then awaiting-merge and the merge handed to the host. */
 function prReadyPhase(c, id, t, head12) {
   const out = c.tick('pr', `${keyOf(id)}-ready-${head12}.json`);
-  if (c.emit(exec(`pr-ready:${id}@${head12}`, 'pr-ready', ['node', js('integrate.mjs'), 'pr-merge', c.path, id, '--ready', '--base', c.cfg.base, '--repo', c.cfg.root], { stdout: out, tickets: [id], line: t.line })) !== null) return;
+  if (c.emit(exec(`pr-ready:${id}@${head12}`, 'pr-ready', ['node', js('integrate.mjs'), 'pr-merge', c.path, id, '--ready', '--base', c.cfg.base, '--untested', testRecordFile(c, id), '--repo', c.cfg.root], { stdout: out, tickets: [id], line: t.line })) !== null) return;
   c.flag(id).prReady = out;
   const s = stageTo(c, id, t, 'awaiting-merge');
   prSendJudge(c, id, t, readJsonFile(c.deps, out), s ? [s] : []);
@@ -3539,6 +3593,8 @@ function stepFinish(c) {
     );
   }
   const skipped = simplifySkipped(c);
+  const untested = untestedTickets(c); // #242
+  const unverified = untested.length ? ` Tests with no result (unverified, test timeout) — list them in the final output: ${untested.map((x) => `${x.ticket}: ${x.commands.join('; ')}`).join(' | ')}.` : '';
   const after = [...c.actions.filter((a) => a.step === 'observations' || a.step === 'observations-final').map((a) => a.id), ...polish]; // #142: the raw tickets are filed first
   if (rows) {
     // #200: integrate: ticket-pr — every ticket was its own delivery; no simplify pass, base sync, full verification,
@@ -3548,12 +3604,12 @@ function stepFinish(c) {
       judge(
         'wrap-up',
         'wrap-up',
-        `Every ticket is at an end state; under integrate: ticket-pr each one was its own delivery (FINISH.md, integrate: ticket-pr): no simplify pass, no base sync, no full verification, no review-guide.mjs, no aggregate PR. Do what is left: the cleanup (clean-it-up), the final output with the reconciliation table — one row per ticket (a bundle's members each), with the PR link, its stack, the merge state and the PR head's CI result, as meta.tickets has them — run metrics and spawn breakdown, and the ledger's ended marker when standalone.${
+        `Every ticket is at an end state; under integrate: ticket-pr each one was its own delivery (FINISH.md, integrate: ticket-pr): no simplify pass, no base sync, no full verification, no review-guide.mjs, no aggregate PR. Do what is left: the cleanup (clean-it-up), the final output with the reconciliation table — one row per ticket (a bundle's members each), with the PR link, its stack, the merge state and the PR head's CI result, as meta.tickets has them — run metrics and spawn breakdown, and the ledger's ended marker when standalone.${unverified}${
           human.length ? ` Put each PR left for a person on the human-work list with merge-gate.mjs's reason, a stack's in its merge order (the bottom first): ${human.map((x) => x.text).join('; ')}.` : ''
         } Record done.`,
         ['done'],
         [doc('FINISH.md', 'integrate: ticket-pr')],
-        { after, meta: { tickets: rows, humanWork: human } },
+        { after, meta: { tickets: rows, humanWork: human, ...(untested.length ? { untested } : {}) } },
       ),
     );
     return;
@@ -3564,12 +3620,12 @@ function stepFinish(c) {
       'wrap-up',
       `Every line is through the finish. Read FINISH.md and do what is left after the lines' delivery: the cleanup (clean-it-up), the merge where authority allows${profile.integrate === 'direct' ? ' (integrate: direct — the tickets are on the base branch already; there is no aggregate PR)' : ' (merge queue included)'}, closing tickets, the final output with the reconciliation table, run metrics and spawn breakdown, and the ledger's ended marker when standalone.${
         skipped.length ? ` Lines that skipped the simplify pass: write each reason into the self-answer log and list the lines in the closing summary — ${skipped.map((x) => `${x.line}: ${x.reason}`).join('; ')}.` : ''
-      } Record done.`,
+      }${unverified} Record done.`,
       ['done'],
       [doc('FINISH.md', 'after the delivery of each line')],
       {
         after,
-        ...(skipped.length ? { meta: { simplifySkipped: skipped } } : {}),
+        ...(skipped.length || untested.length ? { meta: { ...(skipped.length ? { simplifySkipped: skipped } : {}), ...(untested.length ? { untested } : {}) } } : {}),
       },
     ),
   );
@@ -3744,6 +3800,13 @@ function simplifySpawn(c, line, target, wt) {
 }
 
 /** The lines whose simplify agent skipped the pass, with its reason, in the state's line order. */
+/** #242: the tickets whose test record has tests with no result (their latest run timed out), for the wrap-up. */
+function untestedTickets(c) {
+  return Object.keys(c.state.tickets)
+    .map((ticket) => ({ ticket, commands: testSummary(c.deps, testRecordFile(c, ticket)).untested.map((u) => u.command) }))
+    .filter((x) => x.commands.length);
+}
+
 function simplifySkipped(c) {
   return Object.keys(c.state.lines)
     .map((line) => ({ line, d: c.book.done[`simplify:${line}`] }))
@@ -4105,6 +4168,12 @@ export function record(path, id, flags, now, deps) {
         if (!agentReportOk(deps, meta.agentReport))
           throw new Refused(`${meta.agentReport} holds no agent report with a \`targeted checks:\` line: write the report ${meta.agent} returned there, verbatim, and record ${outcome} again`);
         for (const tid of tickets) flag(tid).agentReport = meta.agentReport;
+      }
+      // #242: every test at the latest SHA timed out: no verification result, so neither green nor fixed
+      if (meta.testRecord && ((meta.stage === 'implementing' && outcome === 'green') || (meta.stage === 'fixing' && outcome === 'fixed'))) {
+        const s = testSummary(deps, meta.testRecord);
+        if (s.noResult)
+          throw new Refused(`${meta.testRecord}: every test at ${s.sha ?? 'the latest SHA'} timed out (${s.untested.map((u) => u.command).join('; ')}), so there is no verification result and ${outcome} is refused: record blocked with --value <reason> (awaiting ruling)`);
       }
       // #238: an on-behalf ruling is a file the agent reads; checked before anything is written
       if (outcome === 'ruled') {

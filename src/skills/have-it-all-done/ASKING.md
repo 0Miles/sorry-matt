@@ -239,8 +239,10 @@ hook 沒擋下的同類操作也一樣不做。subagent 把它寫進回報交給
    - **階段時限**：同樣格式，單位分鐘：`budget: timeout-implement 30`、`budget: timeout-fix 20`（含紅燈修正）、
      `budget: timeout-expand 15`、`budget: timeout-merge 15`、`budget: timeout-review 60`（審查主持 agent）、
      `budget: timeout-verify 30`（本機驗證的每個 check，以及主持人自己在背景跑的長命令：超過就殺掉整棵程序樹，
-     記成 timeout，不是紅燈；另有固定 10 分鐘的輸出閒置上限）。建立 ledger 時一併寫入；接手沒有
-     `timeout-verify` 這行的 ledger 時照預設 30 算，ledger 檢查不因缺它轉紅。另有一行可省略的 `budget: wake-check 20`：fallback 喚醒最多等幾分鐘（沒寫就是 20），讓回合結束卻沒交回報的
+     記成 timeout，不是紅燈；另有固定 10 分鐘的輸出閒置上限）、`budget: timeout-test 10`（agent 跑的每個測試指令，
+     由 `get-to-work` 的 `run-test.mjs` 執行：超過就殺掉整棵程序樹，在票的接續紀錄記一筆「測試超時、已跳過」後
+     繼續；不是紅燈，也不算 agent 逾時）。建立 ledger 時一併寫入；接手沒有 `timeout-verify` 或 `timeout-test`
+     這行的 ledger 時照預設 30、10 算，ledger 檢查不因缺它們轉紅。另有一行可省略的 `budget: wake-check 20`：fallback 喚醒最多等幾分鐘（沒寫就是 20），讓回合結束卻沒交回報的
      agent 不必等到它的階段時限才被看到。
    - **用量與停止原因**在 state 的 `usage` 與 `stop`。spawn 數取自 hook 寫的 `<run>.counters.json`，只讀不寫。
      向使用者提問時，從送出到收到回答的秒數以 `state.mjs usage --wait` 加進等人時間。token 數除非執行環境自己

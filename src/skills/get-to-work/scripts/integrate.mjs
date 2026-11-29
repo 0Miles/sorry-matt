@@ -7,9 +7,11 @@
 //   node integrate.mjs line-init   <state> --branch <branch> [--worktree <path>] [--from <ref>] [--repo <dir>]
 //   node integrate.mjs ticket-init <state> <ticket> --branch <ticket branch> --worktree <path>
 //                                  [--base <base branch>] [--repo <dir>]
-//   node integrate.mjs pr-open     <state> <ticket> --title <text> [--base <base branch>] [--repo <dir>]
-//   node integrate.mjs pr-push     <state> <ticket> [--repo <dir>]
-//   node integrate.mjs pr-merge    <state> <ticket> [--base <base branch>] [--ready | --merged] [--repo <dir>]
+//   node integrate.mjs pr-open     <state> <ticket> --title <text> [--base <base branch>] [--untested <test record>]
+//                                  [--repo <dir>]
+//   node integrate.mjs pr-push     <state> <ticket> [--untested <test record>] [--repo <dir>]
+//   node integrate.mjs pr-merge    <state> <ticket> [--base <base branch>] [--ready | --merged] [--untested <test record>]
+//                                  [--repo <dir>]
 //   node integrate.mjs patch-id    <state> <ticket> --from <ref> [--repo <dir>]
 //   node integrate.mjs merge       <state> <ticket> --worktree <integration worktree> [--branch <ticket branch>]
 //                                  [--local <ticket file> [--checks <text>]] [--push]
@@ -100,7 +102,10 @@
 //                  submit's output), and the body below is written onto it with `gh pr edit <number> --body`.
 //              Body: the ticket title (`--title`), then this ticket's commit subjects (oldest first, from
 //              `<cut point>..<branch>`, merge commits left out: #219, a base merge taken into the branch is not the
-//              ticket's change), then one final `Closes <ticket>` line — for a bundle (state.mjs `members`)
+//              ticket's change), then (#242) with `--untested <the ticket's test record>` an `Unverified (test
+//              timeout)` section listing the tests whose latest run timed out (run-test.mjs `summarize`; none, a
+//              missing file included, leaves the section out), between the lines `<!-- sorry-matt:untested -->` and
+//              `<!-- /sorry-matt:untested -->`, then one final `Closes <ticket>` line — for a bundle (state.mjs `members`)
 //              one `Closes` line per member, the lead first, and the one PR is the lead's branch with the number
 //              recorded on the lead. Commit messages themselves carry no closing keyword. The number is recorded
 //              with `state.mjs set <ticket> --pr <number>` (skipped when already recorded). Refused for a ticket at
@@ -119,8 +124,15 @@
 //              itself), and the push is `git push --force-with-lease=refs/heads/<branch>:<that head>`: the same
 //              pull request takes the redo. A head that is not part of it (someone else pushed to the PR branch) is
 //              refused (3), nothing pushed. A ticket never sent back is never force-pushed.
+//              #242, with `--untested <test record>` (here and at pr-merge --ready): the PR body's unverified section
+//              is brought up to the record, so a test that timed out after pr-open (a fix round, the review) reaches
+//              it. A record that lists none: nothing is read or written ("none"; a section already there stays).
+//              Otherwise `gh pr view <pr> --json body`, the section replaced between its marker lines (or put in
+//              before the first `Closes` line, else at the end), and `gh pr edit <pr> --body` only when the body
+//              changed ("updated", else "kept").
 //              Output: { "format", "command": "pr-push", "ticket", "branch", "stacked", "pushed": "git push" |
-//                        "git push --force-with-lease" | "gh stack push", "head": "<sha pushed>" }
+//                        "git push --force-with-lease" | "gh stack push", "head": "<sha pushed>",
+//                        "untested": "none" | "kept" | "updated" }
 // pr-merge     integrate: ticket-pr only (#194). Brings a reviewed ticket-level PR (recorded with pr-open) to
 //              mergeable: the ticket is queued or integrating (a first call moves it queued → integrating; #196:
 //              --ready also takes awaiting-ci and --merged also takes awaiting-merge, the waiting stages tick
@@ -155,10 +167,13 @@
 //                           for one in a stack — stacked itself, or with a live ticket stacked on it (#199: GitHub
 //                           refuses `gh pr merge` for any PR of a stack; the #198 sandbox run merged with exactly
 //                           this) — never `--admin`, never auto-merge (`gh stack merge` supports neither rule bypass
-//                           nor auto-merge). On "human" nothing is sent: human-work list.
+//                           nor auto-merge). On "human" nothing is sent: human-work list. #242: before `gh pr ready`,
+//                           `--untested <test record>` brings the PR body's unverified section up to it, as pr-push
+//                           does: the review's timeouts are known by now.
 //                           Output: { "format", "command": "pr-merge", "phase": "ready", "ticket", "line", "pr",
 //                                     "branch", "stacked", "base", "gate": { "decision", "reason" },
-//                                     "send": { "status": "host", "command" } | { "status": "human" } }
+//                                     "send": { "status": "host", "command" } | { "status": "human" },
+//                                     "untested": "none" | "kept" | "updated" }
 //                --merged   Phase "merged", after the host reports the merge done: the merge SHA and confirmation
 //                           are read with `gh pr view <PR> --json mergeCommit,state` (refused unless "MERGED"; #220:
 //                           "CLOSED", closed without a merge, exits 6 with { "result": "closed", "state": "CLOSED" }
@@ -365,6 +380,7 @@ import { main as stateMain, load, leadOf, TERMINAL, profileOf } from './state.mj
 import { mergeCommand, ticketOwners } from './merges.mjs';
 import { scan, ownRows, lastRecordIndex, sectionAt } from './ticket.mjs';
 import { main as gateMain } from './merge-gate.mjs';
+import { readRecords, summarize, untestedLines } from './run-test.mjs';
 
 export const FORMAT = 'sorry-matt/integrate@1';
 const CONFLICT = 4;
@@ -680,11 +696,54 @@ const closeLines = (id, t) => [id, ...(t.members ?? [])].map((m) => `Closes ${m}
 
 /**
  * The PR body: the ticket title, this ticket's commit subjects (no merges: a base merge taken into the branch is not
- * the ticket's change, #219), one final `Closes` line per bundled ticket.
+ * the ticket's change, #219), the tests with no result (#242: their latest run in the test record `untested` timed
+ * out; the section only when there are some), one final `Closes` line per bundled ticket.
  */
-function prBody(repo, id, t, title, fromRef, branch) {
+function prBody(repo, id, t, title, fromRef, branch, untested) {
   const subjects = git(repo, 'log', '--no-merges', '--reverse', '--format=%s', `${fromRef}..refs/heads/${branch}`).split(/\r?\n/).filter(Boolean);
-  return [title, '', ...subjects.map((x) => `- ${x}`), '', ...closeLines(id, t)].join('\n');
+  const section = untestedSection(untested);
+  return [title, '', ...subjects.map((x) => `- ${x}`), '', ...(section ? [section, ''] : []), ...closeLines(id, t)].join('\n');
+}
+
+// #242: the PR body's unverified section sits between these two lines, so a later sync can find and replace it
+const UNTESTED_START = '<!-- sorry-matt:untested -->';
+const UNTESTED_END = '<!-- /sorry-matt:untested -->';
+
+/** The PR body's "Unverified (test timeout)" section from the test record `record`, or null when it lists none. */
+function untestedSection(record) {
+  const lines = record ? untestedLines(summarize(readRecords(record)).untested) : [];
+  if (!lines.length) return null;
+  return [UNTESTED_START, 'Unverified (test timeout): these tests were skipped at their time limit and have no result.', '', ...lines, UNTESTED_END].join('\n');
+}
+
+/**
+ * #242: `body` with its unverified section made the one `section` gives: an existing section (between its marker
+ * lines) is replaced, else the section goes before the first `Closes` line (after a blank line), else at the end.
+ */
+export function withUntested(body, section) {
+  const s = body.indexOf(UNTESTED_START);
+  const e = s < 0 ? -1 : body.indexOf(UNTESTED_END, s);
+  if (e > s) return `${body.slice(0, s)}${section}${body.slice(e + UNTESTED_END.length)}`;
+  const lines = body.split('\n');
+  const at = lines.findIndex((l) => /^closes\s/i.test(l.trim()));
+  if (at < 0) return `${body.replace(/\s+$/, '')}\n\n${section}`;
+  const before = lines.slice(0, at).join('\n').replace(/\s+$/, '');
+  return `${before ? `${before}\n\n` : ''}${section}\n\n${lines.slice(at).join('\n')}`;
+}
+
+/**
+ * #242: bring the PR's unverified section up to the test record `record`, for tests that timed out after pr-open (a
+ * fix round, the review). A record listing none leaves the body alone, with no gh call: "none"; else the body is read
+ * (`gh pr view <pr> --json body`) and written back with `gh pr edit` only when it changed: "updated" or "kept".
+ */
+function syncUntested(ctx, repo, pr, record) {
+  const section = untestedSection(record);
+  if (!section) return 'none';
+  const body = String(parseJson(ctx.gh(['pr', 'view', String(pr), '--json', 'body'], repo))?.body ?? '').replace(/\r\n/g, '\n');
+  const next = withUntested(body, section);
+  if (next === body) return 'kept';
+  ctx.gh(['pr', 'edit', String(pr), '--body', next], repo);
+  return 'updated';
 }
 
 /** The ref this ticket's own commits are counted from: origin/<base>, or the upstream ticket's branch. */
@@ -709,7 +768,7 @@ function ensureCloses(ctx, repo, s, id, t, pr, flags, parent, branch) {
   const kept = body.trimEnd();
   // under a Closes line already there the missing ones join its block; under anything else, after a blank line
   const gap = /^closes\s/i.test(kept.split(/\r?\n/).at(-1).trim()) ? '\n' : '\n\n';
-  const next = blank ? prBody(repo, id, t, flags.title, bodyFrom(repo, s, id, parent, flags.base), branch) : `${kept}${gap}${missing.join('\n')}`;
+  const next = blank ? prBody(repo, id, t, flags.title, bodyFrom(repo, s, id, parent, flags.base), branch, flags.untested) : `${kept}${gap}${missing.join('\n')}`;
   ctx.gh(['pr', 'edit', String(pr), '--body', next], repo);
   return blank ? 'written' : 'appended';
 }
@@ -735,7 +794,7 @@ function prOpen(ctx, rest, flags) {
     // 2. push, then 3. create the draft
     const fromRef = bodyFrom(repo, s, id, parent, flags.base);
     git(repo, 'push', '-q', '-u', 'origin', branch);
-    const text = prBody(repo, id, t, flags.title, fromRef, branch);
+    const text = prBody(repo, id, t, flags.title, fromRef, branch, flags.untested);
     if (parent === null) {
       const out = String(ctx.gh(['pr', 'create', '--draft', '--base', flags.base, '--head', branch, '--title', flags.title, '--body', text], repo));
       const m = /\/pull\/(\d+)/.exec(out);
@@ -755,7 +814,7 @@ function prOpen(ctx, rest, flags) {
   return { out: { command: 'pr-open', ticket: id, line: t.line, branch, stacked: parent !== null, pr, created, body } };
 }
 
-function prPush(ctx, rest, _flags) {
+function prPush(ctx, rest, flags) {
   if (rest.length !== 1) throw new UsageError('pr-push takes exactly one ticket');
   const [id] = rest;
   const repo = ctx.repo;
@@ -783,8 +842,9 @@ function prPush(ctx, rest, _flags) {
       pushed = 'git push --force-with-lease';
     } else git(repo, 'push', '-q', '-u', 'origin', branch);
   }
+  const untested = t.pr === null ? 'none' : syncUntested(ctx, repo, t.pr, flags.untested); // #242: a fix round's timeouts
   return {
-    out: { command: 'pr-push', ticket: id, branch, stacked: parent !== null, pushed, head: branchTip(repo, branch) },
+    out: { command: 'pr-push', ticket: id, branch, stacked: parent !== null, pushed, head: branchTip(repo, branch), untested },
   };
 }
 
@@ -850,6 +910,8 @@ function prMergeReady(ctx, id, s, flags) {
   const { t, pr, parent } = prMergeTicket(ctx, s, id, ['queued', 'integrating', 'awaiting-ci']);
   if (!flags.base) throw new UsageError('pr-merge --ready needs --base (the base branch) for merge-gate.mjs');
   checkBase(id, t, flags.base);
+  // #242: the review's timeouts are known now, before the PR leaves draft and the merge is sent
+  const untested = syncUntested(ctx, repo, pr, flags.untested);
   ctx.gh(['pr', 'ready', String(pr)], repo);
   const slug = parseJson(ctx.gh(['repo', 'view', '--json', 'nameWithOwner'], repo))?.nameWithOwner;
   if (typeof slug !== 'string' || !/^[^/\s]+\/[^/\s]+$/.test(slug)) throw new Error(`gh repo view printed no nameWithOwner: ${String(slug)}`);
@@ -869,7 +931,7 @@ function prMergeReady(ctx, id, s, flags) {
     : { status: 'human' };
   if (t.stage === 'queued') state(ctx, 'stage', 'integrating', id);
   recordBase(ctx, id, t, flags.base);
-  return { out: prMergeOut('ready', id, t, { base: flags.base, gate: { decision: gate.decision, reason: gate.reason }, send }) };
+  return { out: prMergeOut('ready', id, t, { base: flags.base, gate: { decision: gate.decision, reason: gate.reason }, send, untested }) };
 }
 
 /** Phase "merged" (after the host reports the merge done): record the merge SHA, deliver, and clean up locally. */
@@ -1768,9 +1830,9 @@ function stuck(ctx, rest, flags) {
 const COMMANDS = {
   'line-init': [lineInit, { branch: 'one', worktree: 'one', from: 'one', repo: 'one', now: 'one' }],
   'ticket-init': [ticketInit, { branch: 'one', worktree: 'one', base: 'one', repo: 'one', now: 'one' }],
-  'pr-open': [prOpen, { title: 'one', base: 'one', repo: 'one', now: 'one' }],
-  'pr-push': [prPush, { repo: 'one', now: 'one' }],
-  'pr-merge': [prMerge, { base: 'one', ready: 'bool', merged: 'bool', repo: 'one', now: 'one' }],
+  'pr-open': [prOpen, { title: 'one', base: 'one', repo: 'one', now: 'one', untested: 'one' }],
+  'pr-push': [prPush, { repo: 'one', now: 'one', untested: 'one' }],
+  'pr-merge': [prMerge, { base: 'one', ready: 'bool', merged: 'bool', repo: 'one', now: 'one', untested: 'one' }],
   'patch-id': [patchIdOf, { from: 'one', repo: 'one', now: 'one' }],
   merge: [merge, { worktree: 'one', branch: 'one', local: 'one', checks: 'one', push: 'bool', ci: 'bool', now: 'one' }],
   'ci-init': [ciInit, { worktree: 'one', repo: 'one', now: 'one' }],

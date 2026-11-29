@@ -39,6 +39,9 @@ do not queue.
      - `sendBackFile`: `null`
      - `acceptance`: `criteria` when the snapshot's `items` hold criteria; `ticket-text` only under `expand: skip` with
        none in the snapshot (the way tick picks it for an implementation agent)
+     - `testLimit`: the ledger's `budget: timeout-test` (whole minutes; 10 without that line) (#242)
+     - `testRecord`: the absolute path of the ticket's test record, `sorry-matt/runs/<run>/tick/tests/<ticket key>.jsonl`
+       (a bundle's lead's), the same one tick gives the implementation agent
 
      The CI failure is the finding: it goes through the batched fix (`recheck` with the ticket's previous review
      block), then `integrate.mjs merge --ci --push`, without queueing.

@@ -1063,6 +1063,97 @@ test('pr-open (ticket-pr) pushes the branch, opens the draft PR with the body an
   assert.equal(readFileSync(join(dir, 'run-1.state.json'), 'utf8'), file, 'the recorded number is left as it is');
 });
 
+test('#242: pr-open --untested lists the tests whose latest run timed out before the Closes line; none leaves it out', (t) => {
+  // one ticket-pr line with one commit on #1; pr-open with --untested <file>; the body gh pr create was given
+  const bodyWith = (fill) => {
+    const gh = ghStub({
+      'pr list': () => (gh.of('pr', 'create').length ? '[{"number":12}]' : '[]'),
+      'pr create': 'https://github.com/o/r/pull/12\n',
+    });
+    const { dir, ok, work } = withPrLine(t, ['#1'], gh);
+    const wt = join(dir, 'wt-1');
+    ok('ticket-init', '#1', '--branch', 'run-1/01-a', '--worktree', wt, '--base', 'main');
+    work(wt, { 'one.md': 'one\n' }, '#1: add the thing');
+    const record = join(dir, 'tests', '1.jsonl');
+    fill(record);
+    ok('pr-open', '#1', '--title', 'Add the thing', '--base', 'main', '--untested', record);
+    const args = gh.of('pr', 'create')[0].args;
+    return args[args.indexOf('--body') + 1];
+  };
+  // no test record (the file is missing): the body is as without --untested
+  assert.equal(bodyWith(() => {}), 'Add the thing\n\n- #1: add the thing\n\nCloses #1');
+  const run = (command, result) => JSON.stringify({ command, result, limit: 10, elapsed: 600, log: '/logs/a.log', sha: 'abc1234', end: '2026-11-29T00:10:00Z' });
+  const record = (file) => {
+    mkdirSync(join(file, '..'), { recursive: true });
+    writeFileSync(file, [run('node --test a.test.mjs', 'timeout'), run('node --test b.test.mjs', 'pass')].join('\n') + '\n');
+  };
+  assert.equal(
+    bodyWith(record),
+    [
+      'Add the thing',
+      '',
+      '- #1: add the thing',
+      '',
+      '<!-- sorry-matt:untested -->',
+      'Unverified (test timeout): these tests were skipped at their time limit and have no result.',
+      '',
+      '- `node --test a.test.mjs` — limit 10 min, ran 600 s, sha abc1234, log /logs/a.log',
+      '<!-- /sorry-matt:untested -->',
+      '',
+      'Closes #1',
+    ].join('\n'),
+  );
+});
+
+test('#242: pr-push and pr-merge --ready bring the PR body up to the test record: a timeout after pr-open reaches it', (t) => {
+  let body = 'Add the thing\n\n- #1: add the thing\n\nCloses #1';
+  const gh = ghStub({
+    'pr list': () => '[{"number":12}]',
+    'pr view': () => JSON.stringify({ body }),
+    'pr edit': (c) => {
+      body = c.args[c.args.indexOf('--body') + 1];
+      return '';
+    },
+    'repo view': '{"nameWithOwner":"o/r"}',
+    'api graphql': '{"data":{"repository":{"mergeQueue":null}}}',
+  });
+  const env = withPrLine(t, ['#1'], gh);
+  const { dir, ok, work } = env;
+  const wt = join(dir, 'wt-1');
+  ok('ticket-init', '#1', '--branch', 'run-1/01-a', '--worktree', wt, '--base', 'main');
+  work(wt, { 'one.md': 'one\n' }, '#1: add the thing');
+  ok('pr-open', '#1', '--title', 'Add the thing', '--base', 'main');
+  const record = join(dir, 'tests', '1.jsonl');
+  const run = (command, result) => JSON.stringify({ command, result, limit: 10, elapsed: 600, log: '/logs/a.log', sha: 'abc1234', end: '2026-11-29T00:10:00Z' });
+  const section = (...commands) =>
+    [
+      '<!-- sorry-matt:untested -->',
+      'Unverified (test timeout): these tests were skipped at their time limit and have no result.',
+      '',
+      ...commands.map((c) => `- \`${c}\` — limit 10 min, ran 600 s, sha abc1234, log /logs/a.log`),
+      '<!-- /sorry-matt:untested -->',
+    ].join('\n');
+
+  // no test record: nothing is read or written
+  work(wt, { 'one.md': 'one fixed\n' }, '#1: fix');
+  assert.equal(ok('pr-push', '#1', '--untested', record).untested, 'none');
+  assert.equal(gh.of('pr', 'edit').length, 0);
+  // a fix round's timeout: the section goes in before the Closes line
+  mkdirSync(join(dir, 'tests'), { recursive: true });
+  writeFileSync(record, `${run('node --test a.test.mjs', 'timeout')}\n`);
+  work(wt, { 'one.md': 'one fixed again\n' }, '#1: fix again');
+  assert.equal(ok('pr-push', '#1', '--untested', record).untested, 'updated');
+  assert.equal(body, `Add the thing\n\n- #1: add the thing\n\n${section('node --test a.test.mjs')}\n\nCloses #1`);
+  // the review's timeout, read at --ready: the section is replaced, not added twice; the same again is kept
+  writeFileSync(record, `${run('node --test a.test.mjs', 'timeout')}\n${run('node --test b.test.mjs', 'timeout')}\n`);
+  env.queue('#1');
+  const ready = ok('pr-merge', '#1', '--ready', '--base', 'main', '--untested', record);
+  assert.equal(ready.untested, 'updated');
+  assert.equal(body, `Add the thing\n\n- #1: add the thing\n\n${section('node --test a.test.mjs', 'node --test b.test.mjs')}\n\nCloses #1`);
+  assert.equal(ok('pr-merge', '#1', '--ready', '--base', 'main', '--untested', record).untested, 'kept');
+  assert.equal(gh.of('pr', 'edit').length, 2, 'written only when it changed');
+});
+
 test('pr-open (ticket-pr) for a stacked ticket submits the stack, reads the number back, and writes the body', (t) => {
   const gh = ghStub({
     'pr list': () => (gh.of('stack', 'submit').length ? '[{"number":13}]' : '[]'),
@@ -1125,7 +1216,7 @@ test('pr-push (ticket-pr) pushes the same branch, gh stack push for a stacked ti
   const fix = work(wt1, { 'one.md': 'one fixed\n' }, '#1: fix after review');
 
   const out = ok('pr-push', '#1');
-  assert.deepEqual(out, { format: 'sorry-matt/integrate@1', command: 'pr-push', ticket: '#1', branch: 'run-1/01-a', stacked: false, pushed: 'git push', head: fix });
+  assert.deepEqual(out, { format: 'sorry-matt/integrate@1', command: 'pr-push', ticket: '#1', branch: 'run-1/01-a', stacked: false, pushed: 'git push', head: fix, untested: 'none' });
   assert.ok(!JSON.stringify(out).includes('host'), 'a ticket branch is not protected; no host marker');
   assert.equal(execFileSync('git', ['-C', bare, 'rev-parse', 'refs/heads/run-1/01-a'], { encoding: 'utf8' }).trim(), fix, 'the fix commit reaches the same branch');
 
