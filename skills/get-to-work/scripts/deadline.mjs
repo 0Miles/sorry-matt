@@ -35,7 +35,12 @@
 //       { "id": "<expansion agent id>", "assigned": "…", "limit": 15, "deadline": "…", "extended": "no",
 //         "fingerprint": { "expansions": { "#12": 0 } }, "expansions": { "#12": 1 } }     // the counts now
 //     ] }
-//   An agent is overdue when its deadline is earlier than now; equal is not overdue. For an overdue agent the
+//   A time limit counts the agent's own work, not its tests (#241): for an agent in a worktree, the time its test
+//   runs took (the test-run log below) since its deadline was set — `deadline − limit`: the assigned time, or the
+//   scan that extended it — is added to the deadline, giving `due`. Each assignment (a fix round is one) is timed on
+//   its own: runs before that time are not counted. While a test still runs within its own limit the agent is not
+//   overdue, whatever `due` says. An expansion agent runs no tests: its `due` is its deadline.
+//   An agent is overdue when its `due` is earlier than now; equal is not overdue. For an overdue agent the
 //   fingerprint is recomputed (or, for an expansion agent, taken from `expansions`): progress is a different head
 //   or a different tree, or any ticket's count above its recorded one. Overdue, not yet extended, with progress →
 //   "extend": the new deadline is now + the same limit, extended becomes "yes". Overdue otherwise → "stop"; once
@@ -47,13 +52,30 @@
 //     "agents": [{ "id": "…", "overdue": true | false,
 //                  "action": "extend" | "stop" | null,            // null: not overdue, or `error` is set
 //                  "deadline": "<the deadline after this scan>", "extended": "no" | "yes",
+//                  "due": "<deadline + testSeconds; an extended agent's: its new deadline>",
+//                  "testing": true | false,                       // a test runs now, within its own limit
+//                  "testSeconds": <n>,                            // test time since the deadline was set
+//                  // (#241; the three are added fields: a reader before them ignores them)
 //                  "fingerprint": { "assigned": {…}, "current": {…} | null } | null,   // null: not overdue;
 //                                                                 // current null: it could not be computed
 //                  "error": "<why the fingerprint could not be computed>" | null }],
 //     "fallback": { "deadline": "<UTC>", "seconds": <n>, "scheduleWakeup": <n clamped to 60–3600> } | null }
-//   `fallback` is the earliest deadline among the agents still in flight after the scan — those not overdue and
+//   `fallback` is the earliest `due` among the agents still in flight after the scan — those not overdue and
 //   those just extended, at their new deadline; stopped ones are out, and so are those with an `error`, which the
-//   host settles in the same wake-up (scan again, then stop) — minus now. null when none is left.
+//   host settles in the same wake-up (scan again, then stop) — minus now. An agent testing past its own `due` is
+//   looked at again when the earliest of its running tests reaches its limit. null when none is left.
+//
+// The test-run log (#241) — `<the worktree's git dir>/sorry-matt-test-runs.jsonl` (the directory `<worktree>/.git`
+// is, or the `gitdir:` it names), outside the working tree, so it changes no fingerprint. The script that runs a
+// test for an agent (run-test.mjs, #242) writes it through `startTestRun` and `endTestRun` exported here; one JSON
+// object per line, format "sorry-matt/test-run@1":
+//   { "format", "event": "start", "id": "<run id>", "at": "<UTC>", "limit": <the test's own limit, minutes>,
+//     "command": "<what ran>" }
+//   { "format", "event": "end", "id": "<run id>", "at": "<UTC>", "exit": <code> | null, "timedOut": true | false }
+//   A run's time is start to end. A start with no end is running while now is within its limit; past it, it counts
+//   up to start + limit (its runner was killed without writing the end). Two runs at once count once. A line that is
+//   not such an event, and an end without a start, are skipped. `testTime` gives the seconds between two times and
+//   the runs still running; state.mjs `release` uses it to record work and test time apart.
 //
 // progress — one dispatch point, after the host updated the usage
 //   plan.json:
@@ -76,12 +98,15 @@
 //
 // Exit codes: 0 output written; 1 a plan file, or `record`'s worktree, could not be read; 2 bad arguments or plan.
 // On 1 or 2 nothing is written to stdout and no agent has been judged.
-import { readFileSync, copyFileSync, existsSync, rmSync } from 'node:fs';
+import { readFileSync, copyFileSync, existsSync, rmSync, appendFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
-import { resolve } from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { join, resolve } from 'node:path';
 import { UsageError, parseJson, failure, runIfEntry } from './cli.mjs';
 
 export const FORMAT = 'sorry-matt/deadline@1';
+export const TEST_RUN_FORMAT = 'sorry-matt/test-run@1';
+export const TEST_LOG = 'sorry-matt-test-runs.jsonl';
 const LIMITS = ['rounds', 'spawns', 'hours', 'no-progress'];
 
 const TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
@@ -98,6 +123,105 @@ const isCount = (x) => Number.isInteger(x) && x >= 0;
 function minutes(x, where) {
   if (!Number.isInteger(x) || x <= 0) throw new UsageError(`${where}: the limit is a whole number of minutes above 0`);
   return x;
+}
+
+// ---- the test-run log (#241) ------------------------------------------------------------------------------------
+
+/** The test-run log of a worktree: `<its git dir>/sorry-matt-test-runs.jsonl`, found from `<worktree>/.git` alone. */
+export function testLogPath(worktree, read = (p) => readFileSync(p, 'utf8')) {
+  const dotGit = join(resolve(worktree), '.git');
+  let text;
+  try {
+    text = read(dotGit);
+  } catch (e) {
+    if (e && (e.code === 'EISDIR' || e.code === 'EPERM')) return join(dotGit, TEST_LOG); // a main checkout: .git is the directory
+    return null;
+  }
+  const m = /^gitdir:\s*(.+?)\s*$/m.exec(String(text));
+  return m ? join(resolve(resolve(worktree), m[1]), TEST_LOG) : null;
+}
+
+const appendEvent = (worktree, event) => {
+  const path = testLogPath(worktree);
+  if (path === null) throw new Error(`${worktree}: not a git worktree, no test-run log`);
+  appendFileSync(path, `${JSON.stringify({ format: TEST_RUN_FORMAT, ...event })}\n`);
+};
+
+/** Writes a test run's start; returns its id for endTestRun. `limit` is the test's own time limit in minutes. */
+export function startTestRun(worktree, { command, limit, now = Date.now() }) {
+  minutes(limit, 'limit');
+  const id = randomUUID();
+  appendEvent(worktree, { event: 'start', id, at: formatTime(Math.floor(now / 1000) * 1000), limit, command: String(command) });
+  return id;
+}
+
+/** Writes a test run's end: its exit code (null when killed or unknown) and whether its time limit killed it. */
+export function endTestRun(worktree, id, { exit = null, timedOut = false, now = Date.now() } = {}) {
+  appendEvent(worktree, { event: 'end', id, at: formatTime(Math.ceil(now / 1000) * 1000), exit, timedOut: Boolean(timedOut) });
+}
+
+/**
+ * The test runs of a worktree's log as seen at `now`: the intervals they took and the ones still running. A start
+ * with no end is running while now is within its own limit; past it, it counts up to start + limit and no more. A
+ * line that is not a well-formed event is skipped, so is an end without a start.
+ */
+function testRunsOf(worktree, nowMs, read) {
+  const path = testLogPath(worktree, read);
+  let text = '';
+  try {
+    if (path !== null) text = String(read(path));
+  } catch {
+    text = '';
+  }
+  const runs = new Map();
+  for (const line of text.split(/\r?\n/)) {
+    let e;
+    try {
+      e = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    if (!isObject(e) || e.format !== TEST_RUN_FORMAT || typeof e.id !== 'string' || !TIME.test(e.at ?? '')) continue;
+    const at = Date.parse(e.at);
+    if (e.event === 'start' && Number.isInteger(e.limit) && e.limit > 0 && !runs.has(e.id)) runs.set(e.id, { start: at, limit: e.limit, end: null });
+    else if (e.event === 'end' && runs.has(e.id) && runs.get(e.id).end === null) runs.get(e.id).end = Math.max(at, runs.get(e.id).start);
+  }
+  const intervals = [];
+  const running = [];
+  for (const [id, r] of runs) {
+    const expires = r.start + r.limit * 60_000;
+    if (r.end !== null) intervals.push([r.start, Math.min(r.end, nowMs)]);
+    else if (nowMs <= expires) {
+      intervals.push([r.start, nowMs]);
+      running.push({ id, started: formatTime(r.start), expires });
+    } else intervals.push([r.start, expires]);
+  }
+  return { intervals, running };
+}
+
+/** Seconds covered by the union of the intervals within [from, to]: two tests at once count once. */
+function coveredSeconds(intervals, from, to) {
+  const clipped = intervals
+    .map(([s, e]) => [Math.max(s, from), Math.min(e, to)])
+    .filter(([s, e]) => e > s)
+    .sort((a, b) => a[0] - b[0]);
+  let total = 0;
+  let end = -Infinity;
+  for (const [s, e] of clipped) {
+    if (e <= end) continue;
+    total += e - Math.max(s, end);
+    end = e;
+  }
+  return Math.round(total / 1000);
+}
+
+/**
+ * The time a worktree's test runs took between two UTC times (ms), and whether one is still running at `to`:
+ * { seconds, running: [{ id, started, expires }] }. What release (state.mjs) and the scan take off an agent's clock.
+ */
+export function testTime(worktree, fromMs, toMs, read = (p) => readFileSync(p, 'utf8')) {
+  const { intervals, running } = testRunsOf(worktree, toMs, read);
+  return { seconds: coveredSeconds(intervals, fromMs, toMs), running };
 }
 
 /** { head, tree } of a worktree; the real index and the working tree are left alone. */
@@ -232,7 +356,12 @@ function scan(argv, deps) {
 
   let earliest = null;
   const out = agents.map((a) => {
-    const overdue = a.deadline < now;
+    // #241: the agent's own clock runs from the time its deadline was set (assigned, or the extension), less the
+    // time its test runs took since then; while a test still runs within its own limit, the clock stands still.
+    const tests = a.expander ? { seconds: 0, running: [] } : testTime(a.worktree, a.deadline - a.limit * 60_000, now, deps.read);
+    const due = a.deadline + tests.seconds * 1000;
+    const testing = tests.running.length > 0;
+    const overdue = !testing && due < now;
     let action = null;
     let deadline = a.deadline;
     let extended = a.extended;
@@ -260,8 +389,22 @@ function scan(argv, deps) {
         }
       }
     }
-    if (action !== 'stop' && error === null && (earliest === null || deadline < earliest)) earliest = deadline;
-    return { id: a.id, overdue, action, deadline: formatTime(deadline), extended, fingerprint: prints, error };
+    // when the next look is due: the extended deadline, the deadline with its test time, or — for a test still
+    // running past the agent's own clock — the moment that test's limit runs out
+    const next = action === 'extend' ? deadline : testing && due < now ? Math.min(...tests.running.map((r) => r.expires)) : due;
+    if (action !== 'stop' && error === null && (earliest === null || next < earliest)) earliest = next;
+    return {
+      id: a.id,
+      overdue,
+      action,
+      deadline: formatTime(deadline),
+      due: formatTime(action === 'extend' ? deadline : due),
+      testing,
+      testSeconds: tests.seconds,
+      extended,
+      fingerprint: prints,
+      error,
+    };
   });
 
   const seconds = earliest === null ? null : (earliest - now) / 1000;

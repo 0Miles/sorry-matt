@@ -131,8 +131,9 @@ grilling 中親自做出的決策屬於需求依據，不列入。
     第一個。
 
   裁決點前以開局發布的票數改寫這兩行；獨立執行的 `get-to-work` 沒有裁決點，在凍結票集時改寫。上限與時限預設
-  不列題；有具體理由預期預設不夠（例如票面寫明的長時間資料遷移或大型測試）時，把調整列為一題，照反轉成本與
-  其他題一起排序。中途不夠用時不代答調高：上限到了就停止派票，時限到了延長一次或停下，都由 `get-to-work` 的
+  不列題；有具體理由預期預設不夠（例如票面寫明的長時間資料遷移）時，把調整列為一題，照反轉成本與其他題一起排序。
+  實作與修正的時限只計 agent 自己的工作，測試時間不計入（第 7 節第 9 欄），所以慢的測試不是調高它們的理由；
+  要調其中一個時，`timeout-implement` 與 `timeout-fix` 放在同一題一起問。中途不夠用時不代答調高：上限到了就停止派票，時限到了延長一次或停下，都由 `get-to-work` 的
   腳本判。
 - 目視驗收（`have-it-all-done` 步驟 5）是驗收程序，不是裁決，不受本節限制。
 
@@ -236,7 +237,9 @@ hook 沒擋下的同類操作也一樣不做。subagent 把它寫進回報交給
    - **上限**：一行一項 `budget: <名稱> <整數>`，建立 ledger 時寫入預設值，接手沒有這幾行的 ledger 時補上：
      `budget: spawns 200`、`budget: rounds 40`（派票點次數，不是審查或修正的輪）、`budget: hours 12`、
      `budget: no-progress 3`。`spawns` 與 `rounds` 在票數確定時照第 4 節改寫。
-   - **階段時限**：同樣格式，單位分鐘：`budget: timeout-implement 30`、`budget: timeout-fix 20`（含紅燈修正）、
+   - **階段時限**：同樣格式，單位分鐘：`budget: timeout-implement 30`、`budget: timeout-fix 20`（含紅燈修正；
+     這兩個只計 agent 自己的工作 —— 它經測試執行入口跑的測試，執行時間不計入，測試還在它自己的時限內執行時也不判
+     超時；每一次派送、每一輪修正各自從派送時間起算，不累加；見 `get-to-work` 的 `TIMEOUTS.md`）、
      `budget: timeout-expand 15`、`budget: timeout-merge 15`、`budget: timeout-review 60`（審查主持 agent）、
      `budget: timeout-verify 30`（本機驗證的每個 check，以及主持人自己在背景跑的長命令：超過就殺掉整棵程序樹，
      記成 timeout，不是紅燈；另有固定 10 分鐘的輸出閒置上限）、`budget: timeout-test 10`（agent 跑的每個測試指令，
@@ -244,7 +247,8 @@ hook 沒擋下的同類操作也一樣不做。subagent 把它寫進回報交給
      繼續；不是紅燈，也不算 agent 逾時）。建立 ledger 時一併寫入；接手沒有 `timeout-verify` 或 `timeout-test`
      這行的 ledger 時照預設 30、10 算，ledger 檢查不因缺它們轉紅。另有一行可省略的 `budget: wake-check 20`：fallback 喚醒最多等幾分鐘（沒寫就是 20），讓回合結束卻沒交回報的
      agent 不必等到它的階段時限才被看到。
-   - **用量與停止原因**在 state 的 `usage` 與 `stop`。spawn 數取自 hook 寫的 `<run>.counters.json`，只讀不寫。
+   - **用量與停止原因**在 state 的 `usage` 與 `stop`；實作與修正 agent 的用時在 `usage.agentTime`，工作時間與測試時間
+     分開記。spawn 數取自 hook 寫的 `<run>.counters.json`，只讀不寫。
      向使用者提問時，從送出到收到回答的秒數以 `state.mjs usage --wait` 加進等人時間。token 數除非執行環境自己
      提供，一律標為未知，不以耗時或 agent 數量推算。
    - **主持人 session**：一行 `session: <id>`，值是主持人自己的 shell 指令裡環境變數 `CLAUDE_CODE_SESSION_ID`

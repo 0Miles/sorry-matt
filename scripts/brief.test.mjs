@@ -589,7 +589,7 @@ test('a template whose placeholders changed apart from the script exits 1 and wr
   // A copy of the script beside a template with one placeholder too many.
   const dir = scratch(t);
   const skill = join(dir, 'skill');
-  for (const name of ['brief.mjs', 'cli.mjs', 'spawns.mjs', 'run-test.mjs'])
+  for (const name of ['brief.mjs', 'cli.mjs', 'spawns.mjs', 'run-test.mjs', 'deadline.mjs'])
     put(skill, `scripts/${name}`, readFileSync(join(root, 'src/skills/get-to-work/scripts', name), 'utf8'));
   put(skill, 'EXPANDER.md', readFileSync(join(root, 'src/skills/get-to-work/EXPANDER.md'), 'utf8') + '\n- extra: {new placeholder}\n');
   const copy = await import(pathToFileURL(join(skill, 'scripts/brief.mjs')).href);
@@ -611,7 +611,7 @@ test('a template whose placeholders changed apart from the script exits 1 and wr
 // agents/ holding the given definitions.
 async function pluginCopy(dir, definitions) {
   const skill = join(dir, 'plugin', 'skills', 'get-to-work');
-  for (const name of ['brief.mjs', 'cli.mjs', 'spawns.mjs', 'run-test.mjs'])
+  for (const name of ['brief.mjs', 'cli.mjs', 'spawns.mjs', 'run-test.mjs', 'deadline.mjs'])
     put(skill, `scripts/${name}`, readFileSync(join(root, 'src/skills/get-to-work/scripts', name), 'utf8'));
   for (const name of ['IMPLEMENTER.md', 'EXPANDER.md']) put(skill, name, readFileSync(join(root, 'src/skills/get-to-work', name), 'utf8'));
   for (const [name, text] of Object.entries(definitions)) put(join(dir, 'plugin', 'agents'), name, text);

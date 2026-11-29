@@ -256,3 +256,32 @@ test('--limit defaults to 10 minutes; as a process it prints the JSON and exits 
   assert.equal(p.status, 1, p.stderr);
   assert.equal(JSON.parse(p.stdout).result, 'fail');
 });
+
+// #241: the worktree's test-run log, which deadline.mjs reads to take test time off the agent's time limit
+test('#241: a run writes its start into the worktree test-run log before the test runs, and its end after', (t) => {
+  const r = setup(t);
+  const logPath = join(r.wt, '.git', 'sorry-matt-test-runs.jsonl');
+  // the test itself prints the log as it stands while it runs: the start is there, the end not yet
+  const PEEK = `node -e "process.stdout.write(require('fs').readFileSync('.git/sorry-matt-test-runs.jsonl','utf8'))"`;
+  const res = runTest(r, PEEK, { limit: '2' });
+  assert.equal(res.code, 0, res.err);
+  const during = readFileSync(res.json.log, 'utf8').split('\n').filter((l) => l.startsWith('{')).map((l) => JSON.parse(l));
+  assert.deepEqual(during.map((e) => [e.format, e.event, e.limit, e.command]), [['sorry-matt/test-run@1', 'start', 2, PEEK]]);
+  const after = readFileSync(logPath, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  assert.deepEqual(after.map((e) => [e.event, e.id]), [['start', during[0].id], ['end', during[0].id]]);
+  assert.deepEqual([after[1].exit, after[1].timedOut], [0, false]);
+  assert.equal(r.git('status', '--porcelain'), '', 'the log is outside the working tree');
+  // a timeout ends its run too, marked timed out
+  runTest(r, HANG);
+  const last = readFileSync(logPath, 'utf8').trim().split('\n').map((l) => JSON.parse(l)).at(-1);
+  assert.deepEqual([last.event, last.exit, last.timedOut], ['end', null, true]);
+});
+
+test('#241: a --worktree that is not a git worktree still runs the test, with no test-run log', (t) => {
+  const r = setup(t);
+  const plain = join(r.dir, 'plain');
+  mkdirSync(plain);
+  const res = main(['run', '--worktree', plain, '--limit', '1', '--record', r.record, '--', PASS], deps());
+  assert.equal(res.code, 0, res.err);
+  assert.equal(existsSync(join(plain, '.git')), false);
+});

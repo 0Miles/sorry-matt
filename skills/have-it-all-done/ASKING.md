@@ -171,8 +171,11 @@ filled.
 
   Rewrite both lines before the ruling point from the number of tickets the kickoff published; a standalone
   `get-to-work` has no ruling point and rewrites them when it freezes the ticket set. Limits and time limits are not
-  asked about by default; when there is a concrete reason to expect a default to fall short (a long data migration or
-  a large test suite the ticket names, say), make the change one question, sorted by cost to reverse with the others.
+  asked about by default; when there is a concrete reason to expect a default to fall short (a long data migration
+  the ticket names, say), make the change one question, sorted by cost to reverse with the others. The implement and
+  fix time limits count the agent's own work only, not its test time (section 7, field 9), so slow tests are no reason
+  to raise them; when one of them is to change, ask about `timeout-implement` and `timeout-fix` together in one
+  question.
   When one runs short mid-run, never answer on the user's behalf to raise it: at a limit dispatching stops, and at a
   time limit an agent is extended once or stopped, both decided by `get-to-work`'s scripts.
 - Eyes-on acceptance (`have-it-all-done` step 5) is an acceptance procedure, not a ruling, and this section does not
@@ -301,7 +304,10 @@ plugin's hooks read only the first line (a BOM aside). Ten fields:
      review or fix rounds), `budget: hours 12`, `budget: no-progress 3`. `spawns` and `rounds` are rewritten per
      section 4 once the ticket count is known.
    - **Stage time limits**: the same format, in minutes: `budget: timeout-implement 30`, `budget: timeout-fix 20`
-     (red-light fixes included), `budget: timeout-expand 15`, `budget: timeout-merge 15`, `budget: timeout-review 60`
+     (red-light fixes included; these two count the agent's own work only — the tests it runs through the test entry
+     point do not count, and while a test still runs within its own limit the agent is not overdue; each assignment,
+     each fix round, is timed from its own assigned time, never added up; see `get-to-work`'s `TIMEOUTS.md`),
+     `budget: timeout-expand 15`, `budget: timeout-merge 15`, `budget: timeout-review 60`
      (the review host agent), `budget: timeout-verify 30` (each check of a local verification, and each long command
      you run in the background yourself: past it, its whole process tree is killed and it is recorded as a timeout,
      not a red light; a fixed 10-minute output idle bound comes on top), `budget: timeout-test 10` (each test command
@@ -312,7 +318,8 @@ plugin's hooks read only the first line (a BOM aside). Ten fields:
      their absence. One more line may be left out: `budget: wake-check 20`, the most minutes the fallback
      wake-up waits (20 without it), so an agent whose turn ended without its report is looked at before its stage time
      limit.
-   - **Usage and the stop reason** are the state's `usage` and `stop`. The spawn count comes from
+   - **Usage and the stop reason** are the state's `usage` and `stop`; the implementation and fix agents' time is in
+     `usage.agentTime`, work time and test time apart. The spawn count comes from
      `<run>.counters.json`, which the hook writes; read it, never write it. When you ask the user something, add the
      seconds from sending to the answer to the waiting time with `state.mjs usage --wait`. Token counts are unknown
      unless the environment itself reports them; never estimate them from time or agent counts.
