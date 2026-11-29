@@ -157,6 +157,14 @@
 //   record is the host's `state.mjs set --status-record` when there is one, else the ticket's comment that starts with
 //   `<!-- sorry-matt:status -->` (GitHub) or the ticket file in the ticket worktree (Local Markdown); the scratchpad
 //   is `<worktrees>/review/<ticket key>`; the reviewer is primary.
+//   The tests (#242): each ticket has one test record, `tick/tests/<ticket key>.jsonl` (run-test.mjs's header has its
+//   format), and every test command its agents run goes through run-test.mjs under the `timeout-test` limit. The
+//   implementation and review values files carry `testLimit` and `testRecord`, so both spawn files write out the full
+//   runner command (brief.mjs); so does the minimal reviewer's brief, with the tests whose latest run timed out
+//   ("unverified (test timeout)"). The collect of an implementation or fix round names the test record, and record
+//   green / fixed is refused (3) while every test at its latest SHA timed out: no verification result, record blocked.
+//   pr-open is given `--untested <test record>` for the PR body, and the wrap-up lists the untested tests per ticket
+//   (`meta.untested`, only when there are some).
 //   The review host has an assignment record like every other agent (#143): before its spawn, `deadline.mjs record` in
 //   the ticket worktree with the `timeout-review` limit and `state.mjs assign` (`--reassign` for the review handed out
 //   again after a timeout, its tag ending `-t`). Recorded with `--outcome` (it returned its report), the assignment is

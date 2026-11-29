@@ -66,7 +66,9 @@
   2. **逐票導覽**：每張完成票一節，照 `tickets` 的 `order`。每節寫：標題（順序、票號與票名）；每個 merge 的
      `compare` 連結、commit 數與 `stat`，紅燈修正的 `-ci` merge 另列；改了什麼 —— 對每個 `range` 各跑一次
      `git log --format=%B <range>` 彙整，不以票號搜尋 commit（別票 commit body 提到的票號會被抓進來）；接續紀錄的
-     連結；`resolved` 的 merge 附 `remergeDiff` 指令並註明只能在本機（git 2.36 以上）看；退回次數；節末 `Closes #N`。
+     連結；`resolved` 的 merge 附 `remergeDiff` 指令並註明只能在本機（git 2.36 以上）看；退回次數；**未驗證（測試超時）**
+     的測試（#242：`node scripts/run-test.mjs summary --record <run 目錄>/tick/tests/<票>.jsonl` 的 `untested`，
+     沒有就不寫）；節末 `Closes #N`。
      合票（#205，state 的 `members`）是一節：標題列出整組的票號，主票在前，再逐張寫票名與它的驗收項，節末每張票
      各一行 `Closes #N`。
   3. **線級 commit**：`lineCommits` 逐項附連結與用途，含衝突解法的附 `remergeDiff` 指令。
@@ -101,7 +103,8 @@
 票的**對帳表**（`state.mjs show`，含每張票的退回次數，每列指向接續紀錄；合票的成員票各佔一列，終局、merge SHA
 與接續紀錄同主票，並寫明屬於哪個合票）、**本 run 的計量與預算**（state 的
 `usage`，停下時含 `stop`）與**分段計量**、需授權動作的結果（ledger 第 5 欄）、**跳過精簡的線**（`wrap-up` 的
-`meta.simplifySkipped`，每條附理由；沒有就不列），以及期間新開的 raw tickets 清單並請使用者執行 `/triage`。
+`meta.simplifySkipped`，每條附理由；沒有就不列）、**未驗證（測試超時）的測試**（`wrap-up` 的 `meta.untested`，
+每張票列出最新一次超時、沒有結果的測試指令；沒有就不列），以及期間新開的 raw tickets 清單並請使用者執行 `/triage`。
 分段計量是 `scripts/spawns.mjs <ledger 所在目錄>/<run>.counters.json` 輸出的 `byType` 與 `byTicket` 原樣附上；沒有 counters 檔或腳本以非 0 結束時，寫明本 run 沒有分段計量與原因，不自己估。
 接著把本 run 每張票寫成一列跨 run 的回顧紀錄（#156）：
 `scripts/retro.mjs record --state <state 檔> --counters <ledger 所在目錄>/<run>.counters.json --ledger <ledger 檔>`。

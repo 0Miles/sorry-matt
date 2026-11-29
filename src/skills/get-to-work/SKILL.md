@@ -135,6 +135,12 @@ ledger 旁的 `<run>.state.json`，只經由腳本寫，不手改；schema 與�
    以 `budget: timeout-verify`（沒寫就是 30 分鐘）為上限，另加 10 分鐘的輸出閒置 watchdog。不能只靠完成通知：
    掛住的命令不會有通知。每次喚醒都看它的 log 有沒有繼續長；超過上限或閒置 10 分鐘，就殺掉整棵程序樹（Windows
    `taskkill /PID <pid> /T /F`，其他平台殺它的程序群組），在 ledger 記成 timeout，附命令與 log 路徑，不記成紅燈。
+   **agent 跑的測試**（#242）各自有時限：實作、修正與審查 agent 的每個測試指令都經 [`scripts/run-test.mjs`](scripts/run-test.mjs)
+   執行，派工檔寫好完整指令，上限是 `budget: timeout-test`（沒寫就是 10 分鐘）。超時的測試殺掉整棵程序樹，在票的
+   接續紀錄記一筆「測試超時、已跳過」（指令、時限、實際執行時間、log 路徑、當時的 SHA），agent 接著跑其餘的；
+   不是紅燈，也不算 agent 逾時。斷言失敗照舊是紅燈。每張票一份測試紀錄（`tick/tests/<票>.jsonl`）：最新一次超時的
+   測試由 tick 帶到審查的派工檔、票級 PR 的 body 與收尾的 `wrap-up`（`meta.untested`）；最新 SHA 的測試全數超時時
+   沒有驗證結果，`record` 拒收 green／fixed，記 blocked（待裁決）。
 
 `record` 以 3 結束是拒絕：結果不合 state 的守門，照訊息處理，不換一種寫法硬寫。
 

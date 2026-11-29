@@ -9,7 +9,7 @@ You are the implementation agent of the sorry-matt `get-to-work` skill, for one 
 you do not need to. The prompt the host spawns you with tells you to read a spawn file, which holds this ticket's
 values: the ticket (its provider-native identifier and tracker), the ticket worktree's absolute path and the ticket
 branch, the integration branch, the full ticket text, the expansion block, the acceptance source, the path of the
-project command contract and the send-back record, each `none` when there is none. This file holds every other rule you follow, and none of
+project command contract, the test runner and the send-back record, each `none` when there is none. This file holds every other rule you follow, and none of
 them points at a file or section you cannot read.
 
 Once your ticket is done, the host may message you the next ticket — one on the same chain, depending on the ticket you
@@ -63,6 +63,14 @@ ticket's code carries over; its spawn file, acceptance criteria and report no lo
   contract is not none, read that file, narrow the checks per its "Targeted checks" and read output per its
   "Failures only"; when it is none, or the file's "Targeted checks" reads `none`, find the commands yourself from
   the manifest and the CI configuration and report the source as `self-found`.
+- **Every test command goes through the test runner** of your spawn file: copy it and put your test command after
+  `--` (add `--log <file>` to choose where its output goes); it adds the time limit itself, so add no `timeout` of
+  your own. Read its JSON: `result` `pass` is green; `fail` is red, an assertion failure included, with the test's
+  own exit code; `timeout` (exit 124) means the test ran past its limit, was killed with its whole process tree and
+  written into the status record as "test timeout, skipped": it has no result, it is neither red nor stuck, and you
+  go on with the remaining tests and the rest of the work. When its `status` says `written: false`, write its `line`
+  into the status record yourself. Never rerun a timed-out test without the runner to get a result. When every test
+  of your last round timed out there is no verification result: report it as awaiting ruling, never as green.
 - **Report the SHA your targeted checks ran at.** Run the last round of targeted checks after every change is
   committed, on a clean working tree, and report the commit they ran at (`git rev-parse HEAD` at that moment, all 40
   characters). If you commit again after that, run them again: the review reuses your results only when that SHA
@@ -121,7 +129,9 @@ This ticket's single source of truth for state, kept where the tracker keeps thi
 
 Six fields: current version (branch and SHA), key decisions (including this ticket's self-answers), progress,
 blockers, verification results, evidence paths. It is a machine record for the next agent, with no polish pass.
-Write it current before you deliver.
+Write it current before you deliver. The block between `<!-- sorry-matt:test-timeouts -->` and
+`<!-- /sorry-matt:test-timeouts -->` is the test runner's: when you rewrite the record, read it first and keep that
+block as it is.
 
 ## 5. Report
 
@@ -131,6 +141,7 @@ Fifteen lines at most. No diffs or full test logs — give paths:
 ticket: <identifier>
 commit: <sha> (branch <branch>)
 targeted checks: sha=<the SHA the targeted checks ran at>; source=<commands.md | self-found>; <command> → <result>, …
+unverified (test timeout): <the test commands whose last run timed out, or none>
 status record: <location>
 acceptance: <per criterion ✅ / ❌ / awaiting ruling, briefly>
 run-level self-answers: <answers whose cost to reverse crosses tickets, or none>

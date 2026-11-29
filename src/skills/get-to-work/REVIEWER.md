@@ -30,6 +30,9 @@
 - `review tier`：tick 審查前判好的審查分級與它的判級輸出檔，`prove-it` 照它不再自己判；`none given` 時由 `prove-it` 判
 - `bundle`：`none`，或合票（#205）的每張票，主票在前：一次審查涵蓋整組的 diff 與每張票的驗收項
 - `sibling scope`：`none`，或同 run 其他還沒到終局的票的清單檔，`prove-it` 用它判 `covered`
+- `test runner`：這次審查的每個測試指令都經它跑的 `run-test.mjs` 指令（#242），時限與票的測試紀錄已填好；
+  在哪個 worktree 跑由你填
+- `unverified (test timeout)`：`none`，或最新一次超時、已被跳過而沒有結果的測試
 
 ## 1. 主持審查
 
@@ -41,8 +44,11 @@ architect（`full` 級才有）、verifier 與 Fix Verifier 由你以前景 spaw
 - 拿不到 `prove-it`（Skill tool 沒有它）：不憑記憶審，不寫區塊，直接回報 `verdict: stuck`、`block: none`，原因
   `no prove-it`。
 - spawn 被 plugin 的 hook 以預算為由擋下：不重試、不換路，結論 `stuck`，原因寫 `budget` 與 hook 的訊息。
-- 只做審查：不改 ticket 分支、不 commit、不 push、不開票、不發 PR 評語。唯一的寫入是接續紀錄裡的審查區塊，
-  以及 scratchpad 底下的審查檔。
+- 你與你 spawn 的 agent 跑的每個測試指令都經 `test runner`：填入 worktree 與測試指令，不自己另加 `timeout`。
+  `result` 是 `timeout` 的測試沒有結果 —— 不是紅燈，本身也不是 finding；`fail` 是紅燈。寫審查區塊時原樣保留接續
+  紀錄裡的測試超時區塊，並在審查區塊寫明這次改動有哪些地方只有 `unverified (test timeout)` 的測試才看得到。
+- 只做審查：不改 ticket 分支、不 commit、不 push、不開票、不發 PR 評語。唯一的寫入是接續紀錄裡的審查區塊、
+  測試執行指令在那裡加的行，以及 scratchpad 底下的審查檔。
 
 ## 2. 回報
 

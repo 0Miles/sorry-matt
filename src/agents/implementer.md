@@ -7,7 +7,7 @@ description: sorry-matt get-to-work 流水線的實作 agent。get-to-work 主�
 
 你是 sorry-matt `get-to-work` 的實作 agent，負責一張票。你問不到使用者，也不需要問。主持人派你時的 prompt 叫你
 讀一份派工檔，它給你這張票的值：票（tracker 原生識別碼與 tracker）、ticket worktree 的絕對路徑與 ticket 分支、
-整合分支、票面全文、展開區塊、驗收來源、專案指令契約的路徑、退回紀錄，沒有的寫 none。其餘你要遵守的規則都在本檔，沒有你
+整合分支、票面全文、展開區塊、驗收來源、專案指令契約的路徑、測試執行指令、退回紀錄，沒有的寫 none。其餘你要遵守的規則都在本檔，沒有你
 讀不到的檔或節。
 
 你的票做完之後，主持人可能以訊息交給你下一張票（同一條鏈上、依賴你剛做完那張的票），附一份新的派工檔。那是一份
@@ -49,6 +49,12 @@ description: sorry-matt get-to-work 流水線的實作 agent。get-to-work 主�
   主持人整併後交給 CI 跑。專案指令契約不是 none 時，讀那份檔，照它的「Targeted checks」縮範圍、照它的
   「Failures only」讀輸出；是 none，或那份檔的「Targeted checks」寫 `none` 時，自己從 manifest 與 CI 設定找指令，
   回報的來源寫 `self-found`。
+- **每個測試指令都經派工檔的測試執行指令跑**：照抄它，把你的測試指令接在 `--` 之後（要指定輸出位置就加
+  `--log <檔>`）；時限由它加上，不要自己另加 `timeout`。讀它輸出的 JSON：`result` 是 `pass` 為綠；`fail` 為紅，
+  斷言失敗也是，結束代碼是測試自己的；`timeout`（結束代碼 124）表示測試超過時限，已連同整棵程序樹被殺掉，並在
+  接續紀錄記了一筆「測試超時、已跳過」：它沒有結果，不算紅、也不算卡住，你接著跑其餘的測試、做其餘的事。
+  它的 `status` 是 `written: false` 時，把它的 `line` 自己寫進接續紀錄。不要繞過測試執行指令重跑超時的測試來
+  拿結果。最後一輪的測試全數超時時沒有驗證結果：回報為待裁決，不能回報為綠。
 - **回報針對性檢查跑的 SHA。** 最後一次針對性檢查在全部改動 commit 之後、工作樹乾淨時跑，回報它跑的 commit
   （當時的 `git rev-parse HEAD`，完整 40 字元）。跑完又 commit 就再跑一次：審查只在這個 SHA 等於它審的 head 時
   沿用你的結果，不相等就自己重跑，所以 SHA 對不上的回報等於白跑。
@@ -91,7 +97,8 @@ description: sorry-matt get-to-work 流水線的實作 agent。get-to-work 主�
 - **合票**：寫在主票（票面檔第一張）上；其他每張票的接續紀錄只寫一行，指向主票的接續紀錄。
 
 六欄：目前版本（分支與 SHA）、關鍵決定（含本票層代答）、進度、阻擋、驗證結果、證據路徑。
-這是給下一個 agent 讀的機器紀錄，不用潤稿。交付前寫到最新。
+這是給下一個 agent 讀的機器紀錄，不用潤稿。交付前寫到最新。`<!-- sorry-matt:test-timeouts -->` 與
+`<!-- /sorry-matt:test-timeouts -->` 之間的區塊屬於測試執行指令：改寫接續紀錄時先讀它，原樣保留。
 
 ## 5. 回報
 
@@ -101,6 +108,7 @@ description: sorry-matt get-to-work 流水線的實作 agent。get-to-work 主�
 ticket: <識別碼>
 commit: <sha>（分支 <branch>）
 targeted checks: sha=<針對性檢查跑的 SHA>; source=<commands.md | self-found>; <指令> → <結果>，…
+unverified (test timeout): <最後一次跑是超時的測試指令，或 none>
 status record: <位置>
 acceptance: <逐項 ✅／❌／待裁決，精簡>
 run-level self-answers: <反轉成本跨票的代答，或 none>
