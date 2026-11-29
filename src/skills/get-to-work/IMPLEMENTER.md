@@ -13,7 +13,8 @@ prompt 只叫它讀這份檔。實作 agent 的固定規則在 plugin 的 agent 
 總 PR body、`integrate.mjs pr-open` 寫的票級 PR body 要一起改；定義檔第 1 節的驗收只讀與 `SKILL.md` 派票的驗收快照、展開 agent 定義檔的展開區塊格式、
 `prove-it` 第 1 節的驗收比對要一起改；定義檔第 1 節待裁決回報要寫的建議與 `ASKING.md` 第 4 節的代答裁定、
 `tick.mjs` 的 `ruled` 要一起改；本檔的退回紀錄佔位、定義檔第 1 節的重做規則和
-[`SEND-BACK.md`](SEND-BACK.md) 的退回重做要一起改。定義檔第 1、2 節改寫自 `mattpocock/skills` 的 `implement` 與
+[`SEND-BACK.md`](SEND-BACK.md) 的退回重做要一起改；本檔的測試執行佔位、定義檔第 2 節的測試執行規則和
+`run-test.mjs` 的檔頭要一起改。定義檔第 1、2 節改寫自 `mattpocock/skills` 的 `implement` 與
 `tdd`（MIT，出處與授權見 [`../take-this/references/upstream/NOTICE.md`](../take-this/references/upstream/NOTICE.md)）。
 
 ---
@@ -27,5 +28,6 @@ prompt 只叫它讀這份檔。實作 agent 的固定規則在 plugin 的 agent 
 - 展開區塊：{驗收快照 `expansions[].text` 的全文，沒有寫 none}
 - 驗收來源：{criteria=驗收項與展開區塊 | ticket-text=票面文字就是驗收}
 - 專案指令契約：{ticket worktree 裡 `docs/agents/commands.md` 的絕對路徑，沒有寫 none}
+- 測試執行：{`run-test.mjs run` 的完整指令，每個旗標都已填好，測試指令接在 `--` 之後}
 - 退回紀錄：{上次嘗試的 ref 與 SHA、衝突的檔案、當時的整合分支 SHA、舊嘗試動到而預計檔案沒涵蓋的檔，
   沒有寫 none}

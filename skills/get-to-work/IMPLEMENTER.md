@@ -20,7 +20,9 @@ with the acceptance snapshot in `SKILL.md`'s dispatch, the expansion block forma
 definition, and the acceptance diff in `prove-it` section 1. Change what the definition's section 1 has an
 awaiting-ruling report carry (the recommendation) together with the on-behalf ruling in `ASKING.md` section 4 and
 `tick.mjs`'s `ruled`. Change this file's send-back record placeholder and the
-definition's section 1 redo rule together with the send-back for a redo in [`SEND-BACK.md`](SEND-BACK.md). The
+definition's section 1 redo rule together with the send-back for a redo in [`SEND-BACK.md`](SEND-BACK.md). Change
+this file's test runner placeholder and the definition's section 2 test-runner rule together with the header of
+`run-test.mjs`. The
 definition's sections 1 and 2 are adapted from `mattpocock/skills` `implement` and `tdd` (MIT; source and license in
 [`../take-this/references/upstream/NOTICE.md`](../take-this/references/upstream/NOTICE.md)).
 
@@ -35,5 +37,6 @@ Spawn file: this ticket's values. The rules you follow are in the body of the im
 - Expansion block: {the full `expansions[].text` from the acceptance snapshot, or none}
 - Acceptance source: {criteria=the acceptance criteria and the expansion block | ticket-text=the ticket text is the acceptance}
 - Project command contract: {the absolute path of `docs/agents/commands.md` in the ticket worktree, or none}
+- Test runner: {the full `run-test.mjs run` command, every flag filled in, the test command going after `--`}
 - Send-back record: {the previous attempt's ref and SHA, the conflicting files, the integration branch's SHA at the
   time, and the files the old attempt touched that the predicted files did not cover, or none}

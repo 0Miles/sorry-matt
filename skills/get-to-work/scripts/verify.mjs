@@ -56,7 +56,7 @@
 //      A timeout is neither green nor red: the rest are skipped, nothing is recorded (step 5 is not reached, so the
 //      SHA can be verified again later), and the script exits 6. Each check is watched by a child `node` process,
 //      so verify.mjs itself stays synchronous: the child starts the check with the log as its stdout and stderr,
-//      polls the log's size, and kills the tree.
+//      polls the log's size, and kills the tree (run-test.mjs's `watched`, which runs each test command too, #242).
 //   5. The record `{ sha, result, reason, at }` is appended to the line's `local` through state.mjs's update (its
 //      lock). Another process that recorded the SHA meanwhile wins: its record is printed with `reused: true`.
 //
@@ -88,10 +88,10 @@
 // is not at the SHA (above); 6 a check timed out (above). On 1, 2 and 3 nothing is written to stdout; on every code
 // but 0 the state is unchanged.
 import { closeSync, mkdirSync, openSync, readFileSync, writeSync } from 'node:fs';
-import { spawnSync } from 'node:child_process';
 import { dirname, join, resolve } from 'node:path';
 import { UsageError, failure, run, runIfEntry } from './cli.mjs';
 import { Refusal, load, update } from './state.mjs';
+import { watched } from './run-test.mjs';
 
 export const FORMAT = 'sorry-matt/verify@1';
 const REASONS = ['no-origin', 'ci-not-covering', 'no-verdict'];
@@ -199,50 +199,6 @@ function slugOf(run, branch) {
   return tail.replace(/[\\/]+/g, '-').replace(/[^A-Za-z0-9._-]/g, '_');
 }
 
-// The watcher of one check. It runs in a child `node -e`, never in this module: its source is sent as text, so it
-// is CommonJS and uses nothing from outside itself. fd 3 is the log. It starts the check with the log as stdout and
-// stderr, kills the check's process tree when it outlives `limitMs` or the log stops growing for `idleMs`, and
-// prints one JSON line: { status, signal } | { timeout: 'limit' | 'idle' } | { error }.
-function watch({ command, cwd, shell, limitMs, idleMs }) {
-  const { spawn, spawnSync } = require('node:child_process');
-  const { fstatSync } = require('node:fs');
-  const win = process.platform === 'win32';
-  let ended = false;
-  const done = (body) => {
-    if (ended) return;
-    ended = true;
-    process.stdout.write(`${JSON.stringify(body)}\n`, () => process.exit(0));
-  };
-  let timeout = null;
-  // detached on POSIX: the check leads its own process group, so one kill reaches every process it started
-  const child = spawn(command, { cwd, shell, stdio: ['ignore', 3, 3], windowsHide: true, detached: !win });
-  const kill = (kind) => {
-    if (timeout || child.pid === undefined) return;
-    timeout = kind;
-    if (win) spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
-    else {
-      try {
-        process.kill(-child.pid, 'SIGKILL');
-      } catch {}
-    }
-    try {
-      child.kill('SIGKILL');
-    } catch {}
-  };
-  let size = fstatSync(3).size;
-  let grew = Date.now();
-  setTimeout(() => kill('limit'), limitMs);
-  setInterval(() => {
-    const now = fstatSync(3).size;
-    if (now !== size) {
-      size = now;
-      grew = Date.now();
-    } else if (Date.now() - grew >= idleMs) kill('idle');
-  }, Math.max(10, Math.min(1000, Math.floor(idleMs / 10))));
-  child.on('error', (e) => done({ error: e.message }));
-  child.on('exit', (status, signal) => done(timeout ? { timeout } : { status, signal }));
-}
-
 function runChecks(commands, { worktree, shell, log, limitMs, idleMs }) {
   mkdirSync(dirname(log), { recursive: true });
   const fd = openSync(log, 'w');
@@ -250,21 +206,7 @@ function runChecks(commands, { worktree, shell, log, limitMs, idleMs }) {
   try {
     for (const command of commands) {
       writeSync(fd, `$ ${command}\n`);
-      const opts = { command, cwd: worktree, shell: shell ?? true, limitMs, idleMs };
-      // the log is the watcher's fd 3, one file description with this fd: their writes share one offset
-      const w = spawnSync(process.execPath, ['-e', `(${watch.toString()})(${JSON.stringify(opts)})`], {
-        stdio: ['ignore', 'pipe', 'pipe', fd],
-        encoding: 'utf8',
-        windowsHide: true,
-      });
-      if (w.error) throw new Error(`could not watch ${JSON.stringify(command)} (${w.error.message})`);
-      let r;
-      try {
-        r = JSON.parse(w.stdout.trim().split('\n').at(-1));
-      } catch {
-        throw new Error(`the watcher of ${JSON.stringify(command)} gave no result (exit ${w.status ?? w.signal}): ${w.stderr.trim()}`);
-      }
-      if (r.error) throw new Error(`could not run ${JSON.stringify(command)} (${r.error})`);
+      const r = watched({ command, cwd: worktree, shell, limitMs, idleMs }, fd);
       if (r.timeout) {
         writeSync(fd, `timeout ${r.timeout}\n`);
         checks.push({ command, exit: null, signal: null, timeout: r.timeout });

@@ -52,14 +52,19 @@
 //     "integration":  "<integration branch>",
 //     "bodyFile":     "<file holding the full ticket text>",
 //     "sendBackFile": "<file holding the send-back record>" | null,   // null: none
-//     "acceptance":   "criteria" | "ticket-text" }   // where the acceptance is; tick gives ticket-text under the
+//     "acceptance":   "criteria" | "ticket-text",    // where the acceptance is; tick gives ticket-text under the
 //                                                    // profile's expand: skip when the snapshot has no
 //                                                    // criteria, criteria otherwise
+//     "testLimit":    <minutes>,                       // #242: the ledger's budget: timeout-test
+//     "testRecord":   "<absolute path>" }              // #242: the ticket's test record (run-test.mjs --record)
 //   The ticket and its tracker come from the snapshot (`id`, `tracker`, `source`); the expansion block is every
 //   `expansions[].text` of the snapshot, a blank line apart, or none; the project command contract is
 //   `<worktree>/docs/agents/commands.md` when that file exists, else none. The acceptance source is a choice
 //   placeholder of the template, `{criteria=<text> | ticket-text=<text>}`: the spawn file carries the text of the
-//   key `acceptance` names, in the template's own language (ticket-text: the ticket text is the acceptance).
+//   key `acceptance` names, in the template's own language (ticket-text: the ticket text is the acceptance). The test
+//   runner (#242) is run-test.mjs's `run` with every flag filled (`runnerCommand`): the worktree, the limit, the test
+//   record and the status record (`github:<source>#<n>`, or `local:<worktree>/<snapshot id>`); the agent puts its
+//   test command after `--`.
 //
 // expand — the expansion agent's spawn file, EXPANDER.md, and the definition agents/expander.md
 //   values.json:
@@ -99,8 +104,14 @@
 //                                                    // null: none given, prove-it judges it (section 1)
 //     "bundle":       ["#72", "#73"] | null,          // #205, label `bundle`: every ticket of a bundle, the lead
 //                                                    // first; null or missing: one ticket
-//     "siblings":     "<file>" | null }               // #205, label `sibling scope`: the run's other open tickets
+//     "siblings":     "<file>" | null,                // #205, label `sibling scope`: the run's other open tickets
 //                                                    // (tick writes it); null or missing: none
+//     "testLimit":    <minutes>,                      // #242, as for implement
+//     "testRecord":   "<absolute path>" }             // #242, as for implement
+//   #242: label `test runner` is run-test.mjs's `run` as for implement (`--status` only when the status record is an
+//   absolute path or the tracker is GitHub); label `unverified (test timeout)` lists the commands whose latest run in
+//   the test record timed out (run-test.mjs summarize), or `none`, and says so when the latest SHA has no
+//   verification result.
 //   The `targeted checks` value is the report's `targeted checks:` line (agents/implementer.md section 5), with its
 //   `commit:` line when there is one and the report's path; a report without that line is no implementation agent's
 //   report (exit 1). The label after it, `targeted checks ran at` (#140), is the SHA that line's `sha=` names (7 to 40
@@ -135,6 +146,7 @@ import { dirname, join, resolve, isAbsolute, basename, extname } from 'node:path
 import { fileURLToPath } from 'node:url';
 import { UsageError, TRACKERS, failure, runIfEntry } from './cli.mjs';
 import { ticketOf } from './spawns.mjs';
+import { readRecords, runnerCommand, statusSpec, summarize, untestedLines } from './run-test.mjs';
 
 export const FORMAT = 'sorry-matt/brief@1';
 export const ROLES = ['expand', 'implement', 'fix', 'ci-fix', 'merge', 'review', 'simplify'];
@@ -242,6 +254,12 @@ export function definitionBody(path, root) {
 
 const trackerText = (tracker, repo) => (tracker === 'github' ? `GitHub (${repo})` : 'Local Markdown');
 
+/** #242: the test limit and the test record of a values file. */
+const testValues = (values) => ({
+  limit: need(values, 'testLimit', (v) => Number.isInteger(v) && v >= 1, 'a whole number of minutes, 1 or more'),
+  record: resolve(need(values, 'testRecord', absolute, 'an absolute path')),
+});
+
 function implement(values) {
   const out = need(values, 'out');
   const role = values.role ?? 'implement';
@@ -262,6 +280,9 @@ function implement(values) {
   const desc = description(role, [id]);
   const expansion = snapshot.expansions.map((e) => String(e?.text ?? '').trim()).filter(Boolean).join('\n\n');
   const commands = join(worktree, 'docs', 'agents', 'commands.md');
+  const tests = testValues(values);
+  const file = snapshot.tracker === 'local' ? join(worktree, snapshot.id) : null;
+  const runner = runnerCommand({ worktree, ...tests, status: statusSpec(snapshot.tracker, { repo: snapshot.source, id, file }) });
 
   const pad = '  ';
   const filled = fill(join(SKILL_DIR, 'IMPLEMENTER.md'), [
@@ -274,6 +295,7 @@ function implement(values) {
     expansion ? indent(expansion, pad) : 'none',
     choose(acceptance),
     existsSync(commands) ? commands : 'none',
+    runner,
     sendBackFile === null ? 'none' : indent(read(sendBackFile).trim(), pad),
   ]);
   return { out, kind: 'implement', role, desc, filled };
@@ -382,6 +404,14 @@ function review(values) {
 
   for (const file of [bodyFile, snapshot, against, ...(siblings ? [siblings] : [])]) if (!existsSync(file)) throw new Error(`${file} does not exist`);
   const checks = targetedChecks(checksReport);
+  const tests = testValues(values);
+  const status = tracker === 'github' ? statusSpec('github', { repo, id: ticket }) : isAbsolute(statusRecord) ? statusSpec('local', { file: statusRecord }) : null;
+  const runner = runnerCommand({ worktree: null, ...tests, status }); // the reviewer names the worktree it runs in
+  const summary = summarize(readRecords(tests.record));
+  const untested = untestedLines(summary.untested);
+  const unverified = untested.length
+    ? `${summary.noResult ? 'no verification result: every test at the latest SHA timed out. ' : ''}these tests have no result (their latest run timed out and was skipped):\n${untested.map((l) => `  ${l}`).join('\n')}`
+    : 'none';
   const tier = tierFile === null ? 'none given: judge it yourself (prove-it section 1)' : `${judgedTier(tierFile)} (tier.mjs judge output: ${resolve(tierFile)})`;
   const filled = [
     rules(join(SKILL_DIR, 'REVIEWER.md')),
@@ -406,6 +436,8 @@ function review(values) {
       `- review tier: ${tier}`,
       `- bundle: ${bundle ? `${bundle.join(', ')} (one review of the whole diff against every ticket's criteria; each criterion names its ticket)` : 'none'}`,
       `- sibling scope: ${siblings ? resolve(siblings) : 'none'}`,
+      `- test runner: ${runner}`,
+      `- unverified (test timeout): ${unverified}`,
     ].join('\n'),
   ].join('\n\n');
   return { out, kind: 'review', role: 'review', desc, filled: `${filled.replace(/[ \t]+$/gm, '')}\n` };
