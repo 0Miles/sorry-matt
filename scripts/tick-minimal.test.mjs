@@ -59,7 +59,7 @@ test('#242: the minimal reviewer runs its tests through run-test.mjs with the st
     };
     h.untilDone();
     assert.ok(brief, `${tracker}: the minimal review was spawned`);
-    const runner = brief.match(/^- Run every test command through `(node "[^`]*")`/m)?.[1];
+    const runner = brief.match(/^- Run every test command through `(node "[^`]*)`/m)?.[1];
     assert.ok(runner, `${tracker}: the brief names the runner:\n${brief}`);
     assert.ok(runner.includes('--limit 10 --record "'), runner);
     if (tracker === 'github') assert.ok(runner.includes(`--status "github:o/r#${id.slice(1)}"`), runner);
