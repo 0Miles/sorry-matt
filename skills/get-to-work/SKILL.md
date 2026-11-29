@@ -338,7 +338,9 @@ has exactly one raw ticket, checked item by item against the final tip at the fi
   record `blocked`: write the ruling file per `ASKING.md` section 4, amend the tracker first when it amends acceptance,
   then record `ruled --value <ruling file>`. tick takes the acceptance snapshot again and hands the ticket back to the
   same agent (a new one when it is gone); the ticket keeps its stage, and it is not a fix round; under `ticket-pr` a
-  ticket whose snapshot changed gets only `left-for-human` at pr-send (`tick.mjs` header, "An on-behalf ruling"). Only
+  ticket whose snapshot changed gets only `left-for-human` at pr-send (`tick.mjs` header, "An on-behalf ruling"),
+  the closing `wrap-up` lists it in `meta.amended`, and the user can authorize its merge in one click at the handoff
+  ([`FINISH.md`](FINISH.md), "`integrate: ticket-pr`"). Only
   when no recommendation can be written record `blocked`, with the reason in `--value`.
 - A spawn the plugin's hook blocks for the budget: no retry, no detour. Set its ticket aside with `state.mjs release`
   and `state.mjs stage awaiting-ruling --reason <the hook's message>`; tick's next limit check stops the run. A blocked

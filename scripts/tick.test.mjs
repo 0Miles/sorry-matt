@@ -1557,6 +1557,44 @@ test('#238: ticket-pr — a ticket whose acceptance a ruling amended is left for
   assert.ok(distinct(h.log).some((a) => a.step === 'pr-send' && a.tickets[0] === ID1));
 });
 
+test('#243: ticket-pr — the wrap-up lists a PR left for a person after an amended acceptance with its ruling, criteria before and after, reviewed head and the authorized-merge commands; it stays on the human-work list', (t) => {
+  const h = world(t, { profile: { integrate: 'ticket-pr' } });
+  const [ID1, ID2] = h.ids;
+  const ruling = ruleOnce(h, ID1);
+  let readyHead = null;
+  h.policy['pr-send'] = (a) => {
+    if (a.tickets[0] === ID1) {
+      readyHead = git(h.repo, 'rev-parse', `refs/remotes/origin/${h.state().tickets[ID1].branch}`);
+      return { outcome: 'left-for-human', value: "acceptance amended on the user's behalf" };
+    }
+    h.mergePr(a.tickets[0]);
+    return 'sent';
+  };
+  h.untilDone();
+  const wrap = distinct(h.log).find((a) => a.id === 'wrap-up');
+  assert.ok(wrap, 'the run reached its wrap-up');
+  // not authorized (yet): the amended PR stays on the human-work list as any PR left for a person
+  assert.deepEqual(wrap.meta.humanWork.map((x) => x.ticket), [ID1]);
+  assert.equal(wrap.meta.tickets.find((r) => r.ticket === ID1).merge, 'left-for-human');
+  assert.equal(wrap.meta.amended.length, 1, 'only the amended PR is offered; the merged one is not');
+  const [x] = wrap.meta.amended;
+  const pr = h.state().tickets[ID1].pr;
+  assert.deepEqual([x.ticket, x.pr, x.head], [ID1, pr, readyHead], 'the head made ready is the one a merge binds to');
+  assert.match(x.head, /^[0-9a-f]{40}$/);
+  assert.deepEqual(x.rulings, [resolve(ruling)]);
+  assert.equal(x.amendments.length, 1);
+  const [am] = x.amendments;
+  assert.deepEqual([am.ruling, am.ticket, am.removed, am.added], [resolve(ruling), ID1, [`criterion of ${ID1}`], [`amended criterion of ${ID1}`]]);
+  assert.deepEqual(JSON.parse(readFileSync(am.before, 'utf8')).items.map((i) => i.text), [`criterion of ${ID1}`], 'the acceptance before the ruling is kept');
+  assert.deepEqual(JSON.parse(readFileSync(am.after, 'utf8')).items.map((i) => i.text), [`amended criterion of ${ID1}`]);
+  assert.deepEqual(x.check.slice(2), ['pr-merge', h.path, ID1, '--authorized', '--head', readyHead, '--base', 'main', '--repo', h.repo]);
+  assert.deepEqual(x.record.slice(2), ['pr-merge', h.path, ID1, '--merged', '--repo', h.repo]);
+  assert.equal(basename(x.check[1]), 'integrate.mjs');
+  assert.match(wrap.do, new RegExp(`PR ${pr} \\(${ID1.replace('#', '\\#')}\\)`));
+  assert.match(wrap.do, /have-it-all-done's handoff asks once whether to merge them/);
+  assert.equal(stage(h, ID2), 'delivered');
+});
+
 test('#238: ruled needs a ruling file that exists', (t) => {
   const h = world(t);
   const [ID1] = h.ids;

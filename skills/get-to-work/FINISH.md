@@ -19,6 +19,27 @@ ticket.
   head's CI result. Write it into the final output's reconciliation table as it is.
 - **PRs left for a person**: each of `meta.humanWork` goes on the human-work list with `merge-gate.mjs`'s decision and
   reason; one stack's in its merge order (the bottom first), with `gh stack merge <PR> --yes --squash`.
+- **PRs left for a person after an amended acceptance** (#243): a ticket whose acceptance an on-behalf ruling amended
+  is listed again in the `wrap-up`'s `meta.amended`: the PR, the ruling files (`rulings`), the acceptance before and
+  after each amendment (`amendments`: the `before` / `after` files and `removed` / `added`), the reviewed head (the
+  one CI was green on when the PR was made ready), and two commands: `check` (`integrate.mjs pr-merge --authorized`,
+  the merge gate) and `record` (`pr-merge --merged`). They are on `meta.humanWork` and the human-work list as well;
+  the finish does not merge them, and `have-it-all-done`'s handoff asks once (its step 4). A PR in a stack is not
+  listed: `gh stack merge` binds no head, so it stays left for a person. For each PR the user authorizes at the handoff:
+  1. Run `check`. Every gate runs, none skipped for the authorization: the latest review is a pass; the PR is still
+     open and its head is the reviewed head; it is in no stack; ci.mjs reads green on that head; `merge-gate.mjs`
+     decides `merge` or `queue`. With `send.status` `host`, send the `gh pr merge <PR> --match-head-commit <head>` it
+     gives with your own tool under the user's permission settings (never `--admin`, never auto-merge); it is a
+     prompting call, back to back at the end. With `human`, send nothing: `failed` names the gates that did not pass,
+     and the PR stays on the human-work list with them.
+  2. Once sent, run `record`: it records the merge SHA, clears the left-for-human record and removes the local
+     worktree and branch. While the PR is still in the merge queue (`record` refuses with 3), the human-work list says
+     it is in the queue, with the PR URL. When the ticket is still open after the merge (the base is not the default
+     branch), close it per "Closing tickets" below, with a comment pointing at the PR.
+  3. Record the command sent and whether it went through in ledger field 5: it counts within this run's merge
+     authorization (`ASKING.md` section 5).
+
+  One not authorized, not answered, or failing `check` stays left-for-human, on the human-work list.
 - **Polish pass**: only a PR left for a person gets tick's `pr-polish` judge: per `ASKING.md` section 6, call the
   Skill tool with `no-bullshit` on the PR body (its `Closes` lines kept) and write it back with
   `gh pr edit <PR> --body-file <file>`. The PRs this run merged itself are not polished.

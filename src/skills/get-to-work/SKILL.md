@@ -268,7 +268,8 @@ merge commit 裡，取捨在自答清單；期間新開的 raw tickets 都有來
   (a)(b)(d)、寫得出建議時，不 record `blocked`：照 `ASKING.md` 第 4 節寫裁定檔、改到驗收就先改 tracker，再以
   `ruled --value <裁定檔>` 記下。tick 重存驗收快照，把票交回同一個 agent（它不在了就新派一個），票留在原階段，
   不算修正輪；快照變了的票，`ticket-pr` 下 pr-send 只給 `left-for-human`（`tick.mjs` 檔頭「An on-behalf
-  ruling」）。寫不出建議才 record `blocked`，原因寫進 `--value`。
+  ruling」），收尾的 `wrap-up` 把它列進 `meta.amended`，交棒時由使用者一鍵授權合併（[`FINISH.md`](FINISH.md)
+  「`integrate: ticket-pr`」）。寫不出建議才 record `blocked`，原因寫進 `--value`。
 - spawn 被 plugin 的 hook 以預算為由擋下：不重試、不換路。沒派出的票以 `state.mjs release` 與
   `state.mjs stage awaiting-ruling --reason <hook 的訊息>` 擱置；下一個派票點由 tick 判上限而停下。收官需要的
   spawn 被擋下，照 `ASKING.md` 第 4 節記進人工作業清單。

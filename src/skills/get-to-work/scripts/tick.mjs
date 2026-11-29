@@ -98,7 +98,8 @@
 //                    conflict a merge agent resolved.
 //                    The finish (#200): the finish gate (no line checks), one `pr-polish` judge per PR left for a
 //                    person, and the wrap-up with `meta.tickets` (the reconciliation rows: PR link, stack, merge
-//                    state, PR head CI) and `meta.humanWork` (the merges left for a person, a stack's bottom first)
+//                    state, PR head CI), `meta.humanWork` (the merges left for a person, a stack's bottom first) and,
+//                    when there are some, `meta.amended` (#243, under An on-behalf ruling below)
 //                    The waiting stages' failure face (#220), counted in wake-ups, not in time (awaiting-ci is no
 //                    stage with a time limit): one unreadable condition — at awaiting-ci the ticket branch missing
 //                    here (`ref-missing`), its tip out of step with origin (`tip-unsynced`), or ci.mjs verdict
@@ -124,6 +125,16 @@
 //   rewritten (a bundle's rebuilt) and, when the lead's sha256 changed, `snapshot:<ticket>:ruled<n>` (`state.mjs set
 //   --snapshot`). A snapshot that changed marks the ticket `amended` in its flags: under integrate: ticket-pr its
 //   pr-send judge offers left-for-human only — a person merges a pull request whose acceptance a ruling changed.
+//   #243: before such a snapshot is rewritten, the acceptance from before the ruling is kept beside it
+//   (`tick/acceptance/ruled<n>-<key>.before.json`) and the amendment logged in the flags (`amendments`: the ruling
+//   file, the ticket, the before and after files, the criteria removed and added by their text); the ready phase keeps
+//   the head it made ready (`prReadyHead`, CI green on it). The ticket-pr wrap-up lists each PR left for a person
+//   whose ticket is amended, outside any stack, in `meta.amended`: { ticket, pr, url, head, rulings, amendments,
+//   check, record } — `check` the argv of `integrate.mjs pr-merge --authorized --head <head> --base <base>` (the merge
+//   gate, which hands the host `gh pr merge <PR> --match-head-commit <head>`), `record` that of `pr-merge --merged`.
+//   Each stays on `meta.humanWork` too: have-it-all-done's handoff asks once whether to merge them (its step 4), and
+//   only an authorized one whose check passes leaves the human-work list. A PR in a stack is not listed (gh stack
+//   merge binds no head): it stays left for a person.
 //
 // The review tier picks the review (#139)
 //   Under review: full, before a ticket's review tick hands out an exec of prove-it's `tier.mjs judge --base <fixed
@@ -2070,7 +2081,16 @@ function resnapshot(c, id, t) {
   }
   if (pending) return false;
   if (f.resnapshotWritten !== n) {
-    if (outs.some(({ m, acc }) => readJsonFile(c.deps, c.snapshot(m))?.sha256 !== acc.sha256)) f.amended = true;
+    // #243: an amended snapshot keeps its acceptance from before the ruling beside it, and the amendment is logged
+    // with the ruling file: the handoff's merge question shows each one's before and after
+    for (const { m, acc } of outs) {
+      const old = readJsonFile(c.deps, c.snapshot(m));
+      if (old?.sha256 === acc.sha256) continue;
+      f.amended = true;
+      const before = c.tick('acceptance', `ruled${n}-${keyOf(m)}.before.json`);
+      if (old) c.write(before, `${JSON.stringify(old, null, 2)}\n`);
+      (f.amendments ??= []).push({ ruling: f.ruling ?? null, ticket: m, before: old ? before : null, after: c.tick('acceptance', `ruled${n}-${keyOf(m)}.json`), ...itemDiff(old?.items, acc.items) });
+    }
     for (const { m, acc } of outs) c.write(c.snapshot(m), `${JSON.stringify(acc, null, 2)}\n`);
     if (c.members(id).length) bundleSnapshot(c, id);
     f.resnapshotWritten = n;
@@ -2080,6 +2100,13 @@ function resnapshot(c, id, t) {
   delete f.resnapshot;
   delete f.resnapshotWritten;
   return true;
+}
+
+/** #243: the criteria a ruling removed and added, by their text (a reworded one is both). */
+function itemDiff(before, after) {
+  const text = (xs) => (Array.isArray(xs) ? xs : []).map((x) => String(x?.text ?? ''));
+  const [b, a] = [text(before), text(after)];
+  return { removed: b.filter((x) => !a.includes(x)), added: a.filter((x) => !b.includes(x)) };
 }
 
 function reassignNote(c, id, t, r) {
@@ -2685,7 +2712,7 @@ function prAwaitCi(c, id, t) {
   const head12 = head.slice(0, 12);
   if (flag.prCiWaived === head) {
     clearUnreadable(c, id);
-    return void prReadyPhase(c, id, t, head12);
+    return void prReadyPhase(c, id, t, head);
   }
   const out = c.tick('ci', `pr-${keyOf(id)}-w${c.book.wakeup}.json`);
   const readId = `pr-ci:${id}@${head12}:w${c.book.wakeup}`;
@@ -2704,7 +2731,7 @@ function prAwaitCi(c, id, t) {
     return void unreadable(c, id, 'query-failed', `${id} is awaiting CI, but ci.mjs verdict could not read its PR head ${head}: ${why}`, where);
   }
   clearUnreadable(c, id);
-  if (verdict === 'green') return void prReadyPhase(c, id, t, head12);
+  if (verdict === 'green') return void prReadyPhase(c, id, t, head);
   if (verdict === 'red') {
     const fixable = t.fixRounds < c.profile.fixRounds;
     // #197: this red is the ticket's own — no earliest-red scan. The failing runs' output is saved first, from the
@@ -2786,10 +2813,12 @@ function prAwaitCi(c, id, t) {
 }
 
 /** pr-merge --ready (`gh pr ready` + merge-gate.mjs), then awaiting-merge and the merge handed to the host. */
-function prReadyPhase(c, id, t, head12) {
+function prReadyPhase(c, id, t, head) {
+  const head12 = head.slice(0, 12);
   const out = c.tick('pr', `${keyOf(id)}-ready-${head12}.json`);
   if (c.emit(exec(`pr-ready:${id}@${head12}`, 'pr-ready', ['node', js('integrate.mjs'), 'pr-merge', c.path, id, '--ready', '--base', c.cfg.base, '--untested', testRecordFile(c, id), '--repo', c.cfg.root], { stdout: out, tickets: [id], line: t.line })) !== null) return;
   c.flag(id).prReady = out;
+  c.flag(id).prReadyHead = head; // #243: the head made ready, CI green on it: a later authorized merge binds to it
   const s = stageTo(c, id, t, 'awaiting-merge');
   prSendJudge(c, id, t, readJsonFile(c.deps, out), s ? [s] : []);
 }
@@ -3600,16 +3629,21 @@ function stepFinish(c) {
     // #200: integrate: ticket-pr — every ticket was its own delivery; no simplify pass, base sync, full verification,
     // review-guide.mjs or aggregate PR
     const human = humanMerges(c, rows);
+    const amended = amendedMerges(c, rows); // #243
     c.emit(
       judge(
         'wrap-up',
         'wrap-up',
         `Every ticket is at an end state; under integrate: ticket-pr each one was its own delivery (FINISH.md, integrate: ticket-pr): no simplify pass, no base sync, no full verification, no review-guide.mjs, no aggregate PR. Do what is left: the cleanup (clean-it-up), the final output with the reconciliation table — one row per ticket (a bundle's members each), with the PR link, its stack, the merge state and the PR head's CI result, as meta.tickets has them — run metrics and spawn breakdown, and the ledger's ended marker when standalone.${unverified}${
           human.length ? ` Put each PR left for a person on the human-work list with merge-gate.mjs's reason, a stack's in its merge order (the bottom first): ${human.map((x) => x.text).join('; ')}.` : ''
+        }${
+          amended.length
+            ? ` Left for a person because a ruling amended their acceptance (meta.amended, with each one's ruling files and criteria before and after): ${amended.map((x) => `PR ${x.pr} (${x.ticket})`).join(', ')}. They stay on the human-work list; have-it-all-done's handoff asks once whether to merge them, and runs meta.amended's check, the merge and its record for each one the user authorizes (FINISH.md, integrate: ticket-pr).`
+            : ''
         } Record done.`,
         ['done'],
         [doc('FINISH.md', 'integrate: ticket-pr')],
-        { after, meta: { tickets: rows, humanWork: human, ...(untested.length ? { untested } : {}) } },
+        { after, meta: { tickets: rows, humanWork: human, ...(amended.length ? { amended } : {}), ...(untested.length ? { untested } : {}) } },
       ),
     );
     return;
@@ -3693,6 +3727,37 @@ function humanMerges(c, rows) {
     gate: r.gate,
     text: `merge PR ${r.pr}${r.url ? ` (${r.url})` : ''} for ${r.ticket}${r.gate ? ` — merge-gate.mjs: ${r.gate.decision}, ${r.gate.reason}` : ''}${r.stack ? ` — stack ${r.stack.join(' ← ')}, merge position ${r.stack.indexOf(r.ticket) + 1} of ${r.stack.length}, with \`${mergeCommand(r.pr, { stacked: true })}\`` : ''}`,
   }));
+}
+
+/**
+ * #243: the PRs left for a person because an on-behalf ruling amended their acceptance, for the one merge question of
+ * have-it-all-done's handoff: each with the ruling files, its criteria before and after (the amendments resnapshot
+ * logged), the reviewed head (the head made ready, CI green on it), and the two commands of an authorized merge — the
+ * merge gate (integrate.mjs pr-merge --authorized, which hands the host `gh pr merge <PR> --match-head-commit <head>`)
+ * and its record once merged (--merged). A PR in a stack is left out: gh stack merge binds no head, so it stays on the
+ * human-work list for a person.
+ */
+function amendedMerges(c, rows) {
+  const out = [];
+  for (const r of rows) {
+    if (r.lead !== null || r.merge !== 'left-for-human' || r.pr === null || r.stack) continue;
+    const f = c.book.flags[r.ticket] ?? {};
+    if (!f.amended || !f.prReadyHead) continue;
+    const amendments = f.amendments ?? [];
+    const rulings = [...new Set(amendments.length ? amendments.map((a) => a.ruling).filter(Boolean) : [f.ruling].filter(Boolean))];
+    const integrate = ['node', js('integrate.mjs'), 'pr-merge', c.path, r.ticket];
+    out.push({
+      ticket: r.ticket,
+      pr: r.pr,
+      url: r.url,
+      head: f.prReadyHead,
+      rulings,
+      amendments,
+      check: [...integrate, '--authorized', '--head', f.prReadyHead, '--base', c.cfg.base, '--repo', c.cfg.root],
+      record: [...integrate, '--merged', '--repo', c.cfg.root],
+    });
+  }
+  return out;
 }
 
 /** One line's simplify pass, base sync, full verification and delivery; true once all are done. */

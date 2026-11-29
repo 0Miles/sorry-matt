@@ -1500,6 +1500,137 @@ test('pr-merge --merged: refused until the PR is MERGED, then records the merge 
   assert.equal(state().revision, revision, 'nothing left to record on a rerun');
 });
 
+// ---- #243: the one-click merge of a PR left for a person after an amended acceptance --------------------------------
+
+/**
+ * #243: a ticket-pr world whose #1 walked the merge path to a ready PR and was delivered left for a person (its
+ * acceptance amended on the user's behalf). The gh stub answers what pr-merge --authorized reads: the PR's head and
+ * state, the runs of a SHA, the repo slug and the merge queue; each answer can be changed by the test.
+ */
+function leftForHumanPr(t) {
+  const world = { prHead: null, prState: 'OPEN', merge: null, runs: null, graphql: '{"data":{"repository":{"mergeQueue":null}}}' };
+  const run = (conclusion) => [{ databaseId: 7, workflowDatabaseId: 1, workflowName: 'check', event: 'pull_request', status: 'completed', conclusion }];
+  const gh = ghStub({
+    'pr view': ({ args }) =>
+      args.includes('headRefOid,state')
+        ? JSON.stringify({ headRefOid: world.prHead, state: world.prState })
+        : JSON.stringify({ mergeCommit: world.merge ? { oid: world.merge } : null, state: world.prState }),
+    'run list': () => JSON.stringify(world.runs ?? run('success')),
+    'repo view': '{"nameWithOwner":"o/r"}',
+    'api graphql': () => world.graphql,
+  });
+  const env = withPrLine(t, ['#1', '#2'], gh);
+  const one = withQueuedPr(t, env, '#1', 'run-1/01-a', 12);
+  env.ok('pr-merge', '#1', '--base', 'main'); // the push phase: queued → integrating, the branch on origin
+  const head = env.git('rev-parse', 'refs/heads/run-1/01-a');
+  env.st('stage', 'awaiting-ci', '#1');
+  env.st('stage', 'awaiting-merge', '#1');
+  env.st('set', '#1', '--left-for-human', "pull request 12 is ready; its acceptance was amended on the user's behalf");
+  env.st('stage', 'delivered', '#1');
+  world.prHead = head;
+  return { ...env, one, head, world, run };
+}
+
+test('#243: pr-merge --authorized: every check passes — the host gets gh pr merge bound to the reviewed head, nothing is written; --merged then records the merge and clears left-for-human', (t) => {
+  const env = leftForHumanPr(t);
+  const { ok, state, gh, head, world, integrate } = env;
+  assert.equal(integrate('pr-merge', '#1', '--authorized', '--base', 'main').code, 2, '--authorized needs --head (the reviewed head)');
+  assert.equal(integrate('pr-merge', '#1', '--authorized', '--head', 'abc', '--base', 'main').code, 2, '--head is a full SHA');
+  assert.equal(integrate('pr-merge', '#1', '--authorized', '--head', head).code, 2, '--authorized needs --base for merge-gate');
+  assert.equal(integrate('pr-merge', '#1', '--authorized', '--merged', '--head', head, '--base', 'main').code, 2, 'one phase at a time');
+  assert.equal(integrate('pr-merge', '#1', '--ready', '--authorized', '--head', head, '--base', 'main').code, 2, 'one phase at a time');
+  assert.equal(integrate('pr-merge', '#1', '--head', head, '--base', 'main').code, 2, '--head goes with --authorized');
+
+  const revision = state().revision;
+  const out = ok('pr-merge', '#1', '--authorized', '--head', head, '--base', 'main');
+  assert.deepEqual([out.command, out.phase, out.ticket, out.pr, out.base, out.head], ['pr-merge', 'authorized', '#1', 12, 'main', head]);
+  assert.deepEqual(out.checks, {
+    review: { ok: true, verdict: 'pass' },
+    head: { ok: true, prHead: head, state: 'OPEN' },
+    stack: { ok: true, stacked: false },
+    ci: { ok: true, verdict: 'green', sha: head },
+    gate: { ok: true, decision: 'merge', reason: 'no-queue' },
+  });
+  assert.deepEqual(out.failed, []);
+  assert.deepEqual(out.send, { status: 'host', command: `gh pr merge 12 --match-head-commit ${head}` }, 'the host sends the merge, bound to the reviewed head');
+  assert.equal(state().revision, revision, 'the check writes nothing');
+  assert.deepEqual(gh.of('pr', 'view').at(-1).args, ['pr', 'view', '12', '--json', 'headRefOid,state']);
+  const runs = gh.of('run', 'list').at(-1).args;
+  assert.equal(runs[runs.indexOf('--commit') + 1], head, 'CI is read on the reviewed head');
+  assert.equal(runs[runs.indexOf('--branch') + 1], 'run-1/01-a');
+  assert.equal(gh.of('pr', 'ready').length, 0, 'the PR is ready already: no gh pr ready');
+  assert.equal(gh.of('pr', 'merge').length, 0, 'the script never sends the merge');
+
+  // the host sent it: --merged takes the delivered ticket, records the merge SHA and clears the left-for-human record
+  const msha = 'c'.repeat(40);
+  world.prState = 'MERGED';
+  world.merge = msha;
+  const merged = ok('pr-merge', '#1', '--merged');
+  assert.deepEqual([merged.merge, merged.stage], [msha, 'delivered']);
+  const t1 = state().tickets['#1'];
+  assert.deepEqual(t1.merges.map((m) => m.sha), [msha]);
+  assert.equal(t1.leftForHuman, null, 'merged: no longer left for a person');
+  assert.equal(existsSync(env.one.wt), false, 'cleaned up as any merged ticket');
+  // once merged it is no PR left for a person: --authorized refuses it
+  env.refused(/#1 is merged already/, 'pr-merge', '#1', '--authorized', '--head', head, '--base', 'main');
+});
+
+test('#243: pr-merge --authorized: a moved PR head, a CI that is not green, a merge-gate human or a stack keep it left for a person, nothing sent or written', (t) => {
+  const env = leftForHumanPr(t);
+  const { ok, state, head, world, run, st, refused, dir } = env;
+  const authorized = () => ok('pr-merge', '#1', '--authorized', '--head', head, '--base', 'main');
+  const unchanged = (what) => {
+    const t1 = state().tickets['#1'];
+    assert.deepEqual([t1.stage, t1.merges.length, t1.leftForHuman !== null], ['delivered', 0, true], `${what}: still left for a person`);
+  };
+
+  world.prHead = 'd'.repeat(40); // someone pushed to the PR after the review
+  let out = authorized();
+  assert.deepEqual(out.failed, ['head']);
+  assert.deepEqual(out.checks.head, { ok: false, prHead: 'd'.repeat(40), state: 'OPEN' });
+  assert.deepEqual(out.send, { status: 'human' });
+  unchanged('a moved head');
+
+  world.prHead = head;
+  world.prState = 'CLOSED';
+  assert.deepEqual(authorized().failed, ['head'], 'a closed PR is no head to merge');
+  world.prState = 'OPEN';
+
+  world.runs = run('failure');
+  out = authorized();
+  assert.deepEqual(out.failed, ['ci']);
+  assert.deepEqual(out.checks.ci, { ok: false, verdict: 'red', sha: head });
+  assert.deepEqual(out.send, { status: 'human' });
+  world.runs = [];
+  assert.deepEqual(authorized().checks.ci, { ok: false, verdict: 'no-run', sha: head });
+  world.runs = null;
+  unchanged('a CI that is not green');
+
+  world.graphql = 'not json at all';
+  out = authorized();
+  assert.deepEqual(out.failed, ['gate']);
+  assert.deepEqual(out.checks.gate, { ok: false, decision: 'human', reason: 'query-failed' });
+  assert.deepEqual(out.send, { status: 'human' });
+  world.graphql = '{"data":{"repository":{"mergeQueue":null}}}';
+
+  // a live ticket stacked on it: GitHub merges its PR only with gh stack merge, which binds no head
+  st('set', '#2', '--stack-parent', '#1');
+  out = authorized();
+  assert.deepEqual(out.failed, ['stack']);
+  assert.deepEqual(out.checks.stack, { ok: false, stacked: true });
+  assert.deepEqual(out.send, { status: 'human' });
+  st('set', '#2', '--stack-parent', 'none');
+  assert.deepEqual(authorized().failed, [], 'every check passes again');
+  unchanged('the checks alone');
+
+  // only a delivered ticket left for a person is authorized: not one still on its way, nor one delivered without it
+  ok('ticket-init', '#2', '--branch', 'run-1/02-b', '--worktree', join(dir, 'wt-2'), '--base', 'main');
+  st('set', '#2', '--pr', '13');
+  refused(/#2 is candidate; pr-merge takes a ticket that is delivered/, 'pr-merge', '#2', '--authorized', '--head', head, '--base', 'main');
+  st('set', '#1', '--left-for-human', 'none');
+  refused(/#1 is not left for a person/, 'pr-merge', '#1', '--authorized', '--head', head, '--base', 'main');
+});
+
 test('#220: pr-merge --merged on a pull request closed without a merge exits 6 with JSON, apart from the 3 of one still open; nothing is recorded or cleaned', (t) => {
   let prState = 'CLOSED';
   const gh = ghStub({
