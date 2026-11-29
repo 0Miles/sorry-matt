@@ -30,6 +30,9 @@
      - `sendBackFile`：`null`
      - `acceptance`：快照的 `items` 有驗收項就是 `criteria`；`expand: skip` 而快照沒有驗收項才是 `ticket-text`（與 tick
        給實作 agent 的取法相同）
+     - `testLimit`：ledger 的 `budget: timeout-test`（分鐘，整數；沒有這行就是 10）（#242）
+     - `testRecord`：該票測試紀錄的絕對路徑 `sorry-matt/runs/<run>/tick/tests/<ticket key>.jsonl`（合票用主票的），
+       與 tick 給實作 agent 的同一份
 
      CI 失敗就是 finding，走集中修正（`recheck` 附上該票上一次的審查區塊），修完 `integrate.mjs merge --ci --push`，
      不排隊。

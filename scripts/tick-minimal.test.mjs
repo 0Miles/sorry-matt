@@ -47,6 +47,27 @@ test('#137: on Local Markdown the ticket face is the ticket file, as before: no 
   for (const line of localTicket(id, 'First thing').split('\n').filter(Boolean)) assert.ok(fullText.includes(line), `${JSON.stringify(line)} in the full ticket text:\n${fullText}`);
 });
 
+test('#242: the minimal reviewer runs its tests through run-test.mjs with the status record: the issue on GitHub, the ticket file on Local Markdown', (t) => {
+  for (const tracker of ['github', 'local']) {
+    const h = world(t, { tracker, profile: { review: 'minimal' } });
+    const [id] = h.ids;
+    let brief = null;
+    const spawn = h.spawn;
+    h.spawn = (a) => {
+      if (a.step === 'review' && a.tickets[0] === id && brief === null) brief = readFileSync(briefOf(a), 'utf8');
+      return spawn(a);
+    };
+    h.untilDone();
+    assert.ok(brief, `${tracker}: the minimal review was spawned`);
+    const runner = brief.match(/^- Run every test command through `(node "[^`]*")`/m)?.[1];
+    assert.ok(runner, `${tracker}: the brief names the runner:\n${brief}`);
+    assert.ok(runner.includes('--limit 10 --record "'), runner);
+    if (tracker === 'github') assert.ok(runner.includes(`--status "github:o/r#${id.slice(1)}"`), runner);
+    else assert.match(runner, /--status "local:[^"]+\.md" -- <test command>$/, 'the ticket file in the ticket worktree');
+    assert.ok(brief.includes('- Unverified (test timeout): none.'), 'no test record: none');
+  }
+});
+
 test('#128 D3: under expand: skip the spawn file says the ticket text is the acceptance; under agent, the criteria', (t) => {
   for (const [profile, line] of [
     [{ expand: 'skip' }, '- 驗收來源：票面文字就是驗收\n'],

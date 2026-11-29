@@ -163,8 +163,9 @@
 //   runner command (brief.mjs); so does the minimal reviewer's brief, with the tests whose latest run timed out
 //   ("unverified (test timeout)"). The collect of an implementation or fix round names the test record, and record
 //   green / fixed is refused (3) while every test at its latest SHA timed out: no verification result, record blocked.
-//   pr-open is given `--untested <test record>` for the PR body, and the wrap-up lists the untested tests per ticket
-//   (`meta.untested`, only when there are some).
+//   pr-open, pr-push and pr-merge --ready are given `--untested <test record>`, so the PR body's unverified section
+//   follows the record up to the merge (a fix round's and the review's timeouts too), and the wrap-up lists the
+//   untested tests per ticket (`meta.untested`, only when there are some).
 //   The review host has an assignment record like every other agent (#143): before its spawn, `deadline.mjs record` in
 //   the ticket worktree with the `timeout-review` limit and `state.mjs assign` (`--reassign` for the review handed out
 //   again after a timeout, its tag ending `-t`). Recorded with `--outcome` (it returned its report), the assignment is
@@ -361,7 +362,7 @@
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, statSync, writeFileSync, writeSync } from 'node:fs';
 import { constants as osConstants } from 'node:os';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { basename, dirname, join, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import { UsageError, TRACKERS, parseJson, failure, runIfEntry } from './cli.mjs';
@@ -1783,7 +1784,7 @@ function stepInReview(c, id, t) {
         `- Acceptance snapshot: ${c.acceptanceFile(id)}; the comparison with the ticket now: ${against}.`,
         ...(c.members(id).length ? [`- This is a bundle of ${c.group(id).join(', ')} (#205): review the whole diff once against every ticket's criteria; each criterion names its ticket.`] : []),
         `- A blocking finding is a criterion the change does not meet, or a defect it introduces that breaks behaviour. Style, taste and pre-existing problems are not findings.`,
-        ...minimalTests(c, id),
+        ...minimalTests(c, id, t),
         '',
         'Report in at most 15 lines: `verdict: pass | fix`, then one line per finding: `<id>: <file:line> <what is wrong> <evidence>`.',
         `Write your full report to ${report}, and also return it as your reply. The fix round reads its findings from that file.`,
@@ -1811,9 +1812,12 @@ function stepInReview(c, id, t) {
  * #242: the minimal reviewer's test lines: the runner every test command goes through, and the tests with no result
  * (their latest run timed out). A test that timed out is no finding by itself; a criterion only it would show is.
  */
-function minimalTests(c, id) {
+function minimalTests(c, id, t) {
   const record = testRecordFile(c, id);
-  const status = c.cfg.tracker === 'github' ? statusSpec('github', { repo: c.cfg.repo, id }) : null;
+  // the status record as the review host's values have it (statusRecordOf): on Local Markdown the ticket file, when
+  // its path is known (an absolute path: the host's own note, or the file in the ticket worktree)
+  const where = statusRecordOf(c, id, t);
+  const status = c.cfg.tracker === 'github' ? statusSpec('github', { repo: c.cfg.repo, id }) : isAbsolute(where) ? statusSpec('local', { file: where }) : null;
   const runner = runnerCommand({ worktree: null, limit: c.limits['timeout-test'], record, status });
   const untested = untestedLines(testSummary(c.deps, record).untested);
   return [
@@ -2175,7 +2179,7 @@ function stepTicketPr(c) {
       );
     } else if (c.git.remote(t.branch) !== tip) {
       c.emit(
-        exec(`pr-push:${id}@${tip.slice(0, 12)}`, 'pr-push', ['node', js('integrate.mjs'), 'pr-push', c.path, id, '--repo', c.cfg.root], {
+        exec(`pr-push:${id}@${tip.slice(0, 12)}`, 'pr-push', ['node', js('integrate.mjs'), 'pr-push', c.path, id, '--untested', testRecordFile(c, id), '--repo', c.cfg.root], {
           stdout: c.tick('pr', `${keyOf(id)}-push-${tip.slice(0, 12)}.json`),
           tickets: [id],
           line: t.line,
@@ -2784,7 +2788,7 @@ function prAwaitCi(c, id, t) {
 /** pr-merge --ready (`gh pr ready` + merge-gate.mjs), then awaiting-merge and the merge handed to the host. */
 function prReadyPhase(c, id, t, head12) {
   const out = c.tick('pr', `${keyOf(id)}-ready-${head12}.json`);
-  if (c.emit(exec(`pr-ready:${id}@${head12}`, 'pr-ready', ['node', js('integrate.mjs'), 'pr-merge', c.path, id, '--ready', '--base', c.cfg.base, '--repo', c.cfg.root], { stdout: out, tickets: [id], line: t.line })) !== null) return;
+  if (c.emit(exec(`pr-ready:${id}@${head12}`, 'pr-ready', ['node', js('integrate.mjs'), 'pr-merge', c.path, id, '--ready', '--base', c.cfg.base, '--untested', testRecordFile(c, id), '--repo', c.cfg.root], { stdout: out, tickets: [id], line: t.line })) !== null) return;
   c.flag(id).prReady = out;
   const s = stageTo(c, id, t, 'awaiting-merge');
   prSendJudge(c, id, t, readJsonFile(c.deps, out), s ? [s] : []);
