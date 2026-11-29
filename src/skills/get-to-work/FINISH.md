@@ -15,6 +15,22 @@
   `waiting-upstream` 等上游、`not-merged` 未併入）、merge SHA 與 PR head 的 CI 結果。照它寫進最終輸出的對帳表。
 - **留給人合併的 PR**：`meta.humanWork` 逐條寫進人工作業清單，附 `merge-gate.mjs` 的 decision 與 reason；同一個
   stack 的照合併順序排（最底下的先），指令是 `gh stack merge <PR> --yes --squash`。
+- **驗收改過而留給人的 PR**（#243）：代答裁定改過驗收的票，`wrap-up` 另列在 `meta.amended`：PR、裁定檔
+  （`rulings`）、每次修改前後的驗收（`amendments` 的 `before`／`after` 檔與 `removed`／`added`）、審查過的 head（PR
+  轉 ready 時 CI 綠的那個），以及兩條指令：`check`（`integrate.mjs pr-merge --authorized`，即 merge gate）與 `record`
+  （`pr-merge --merged`）。它們照樣在 `meta.humanWork` 與人工作業清單上；收官不合併它們，留給 `have-it-all-done`
+  的交棒一次問（它第 4 節）。在 stack 裡的不列：`gh stack merge` 綁不住 head，照舊留給人。交棒時使用者授權的每一支：
+  1. 跑 `check`。它照跑每一道關，不因授權略過：最新一次審查是 pass、PR 仍 open 且 head 等於審查過的 head、不在
+     stack 裡、ci.mjs 在該 head 上是 green、`merge-gate.mjs` 判 `merge` 或 `queue`。輸出的 `send.status` 是 `host`
+     時，以自己的工具在使用者的權限設定下送出它給的 `gh pr merge <PR> --match-head-commit <head>`（不 `--admin`、
+     不 auto-merge）；它是確認呼叫，背靠背排在最後。`human` 時不送，`failed` 列出沒過的關，該 PR 留在人工作業清單並
+     附上它們。
+  2. 送出後跑 `record`：記下 merge SHA，清掉 left-for-human 紀錄，清掉本地 worktree 與分支。PR 還在 merge queue
+     裡（`record` 以 3 拒絕）時，人工作業清單寫明它在 queue 中與 PR URL。合併後票仍 open（基底不是預設分支）就照下面
+     「關票」以留言指向 PR 關閉。
+  3. 送出的指令與放行結果記進 ledger 第 5 欄，算在本 run 的合併授權內（`ASKING.md` 第 5 節）。
+
+  沒授權、沒回答，或 `check` 沒過的，維持 left-for-human，留在人工作業清單。
 - **潤稿**：只有留給人合併的 PR 會收到 tick 發的 `pr-polish` judge：依 `ASKING.md` 第 6 節呼叫 Skill tool 帶入
   `no-bullshit` 潤 PR body（保留 `Closes` 行），以 `gh pr edit <PR> --body-file <檔>` 寫回。本 run 自己合併的 PR
   不潤。

@@ -140,8 +140,9 @@ filled.
   - When it amends acceptance, the host amends the acceptance on the tracker first, then hands the ticket back:
     on GitHub, edit those criteria in the issue body and leave a comment with the date and the ruling file; under
     Local Markdown, commit the amended ticket file on the ticket's branch. The host amends acceptance, never the agent
-    that has to pass it. tick takes the acceptance snapshot again after the handback; a ticket whose snapshot changed
-    is merged by a person under `ticket-pr`.
+    that has to pass it. tick takes the acceptance snapshot again after the handback; under `ticket-pr` a ticket whose
+    snapshot changed is not merged at the finish: it waits for the user's authorization at the handoff (see "Merge
+    authorization for PRs with amended acceptance" below).
   - Hand it back to the agent with `get-to-work` section 3's `ruled`. When the fix this matter blocks lands on an
     in-scope ticket, it is that ticket's work: it goes back to the ticket's agent under the ruling, not into a new
     ticket.
@@ -151,6 +152,22 @@ filled.
   flipped?", offering four, taken in order from the on-behalf rulings that amended acceptance, the other on-behalf
   rulings, then the rest of the run-level log by cost to reverse descending; the complete log goes in the report
   body.
+- **Merge authorization for PRs with amended acceptance** (`ticket-pr`): when `get-to-work`'s closing `wrap-up` has
+  `meta.amended` (PRs left for a person because an on-behalf ruling amended their acceptance), the review pass's
+  **same ask** carries one more multi-select question: "These PRs had their acceptance amended (ruling files and
+  before/after below) — merge them now?", listing each PR's ruling file paths and its `removed` / `added` criteria
+  (before and after). The options are "Merge all", then each PR on its own; when they exceed the tool's option limit,
+  the rest are listed in the report body and the user names them in a text answer. It opens no ask of its own and is
+  no new interruption.
+  - A ruling flipped in the review pass of the same answer wins: the ticket it amended is not merged, even when this
+    question picked it (or "Merge all"), and goes back to pending: its PR stays left for a person, marked "ruling
+    flipped, pending" in the report body and on the human-work list.
+  - The host merges each authorized PR per `get-to-work`'s `FINISH.md`, "`integrate: ticket-pr`": the merge gate
+    first (`check`: review, head, stack, CI and `merge-gate.mjs`, none skipped), and only once it passes
+    `gh pr merge <PR> --match-head-commit <reviewed head>` (a prompting call, back to back at the end), then `record`.
+    This counts as the user's instruction to merge this run (section 5); what was sent and whether it went through go
+    into ledger field 5.
+  - A PR not authorized, not answered, or failing the merge gate stays left for a person, on the human-work list.
 - **The run profile**: whether this run relaxes the flow — review depth, fix rounds, the recheck, where findings that
   stay open go, expansion, how tickets are integrated, whether CI is read, the simplify pass — is settled at the ruling
   point (a standalone `get-to-work` settles it at the freeze) and written once with `get-to-work`'s
@@ -182,7 +199,8 @@ filled.
   limit it.
 
 Done when: exactly one ruling point sits between the risk gate and the final review pass, with no questions after
-it; every mid-run item lands in the self-answer log, awaiting ruling, or the human-work list; every on-behalf ruling
+it; with `meta.amended`, the merge-authorization question was in the same ask as the review pass, every authorized PR
+was sent only after its merge gate passed, and no flipped ruling was merged; every mid-run item lands in the self-answer log, awaiting ruling, or the human-work list; every on-behalf ruling
 has a ruling file and a row in the self-answer log, and one that amends acceptance amended the tracker first; a run
 with a relaxed flow
 wrote its profile before the ruling point (at the freeze when running standalone); `budget: spawns` and

@@ -194,7 +194,12 @@ It includes:
   rule snippet for each blocked one.
 - **The run-level self-answer log**, or an explicit `none`; ticket-level self-answers are cited by location. Each
   on-behalf ruling is marked, and one that amended acceptance also names its ticket and where its ruling file is.
-  Then the **review pass** from `ASKING.md` section 4.
+  Then the **review pass** from `ASKING.md` section 4. Under `ticket-pr`, when `get-to-work`'s closing `wrap-up` has
+  `meta.amended` (PRs left for a person because an on-behalf ruling amended their acceptance), the same ask carries
+  the "merge authorization for PRs with amended acceptance" question (`ASKING.md` section 4): a flipped ruling wins;
+  every other authorized PR passes the merge gate and is merged per `../get-to-work/FINISH.md`, "`integrate:
+  ticket-pr`", with the outcome in ledger field 5; one not authorized, not answered, or failing the merge gate stays on
+  the human-work list.
 - **The human-work list:** every item carries steps someone can follow to completion. Where the steps are many or
   run through a third-party interface, call the Skill tool with `wizard` to generate an interactive wizard and
   point the list at it.
@@ -212,7 +217,10 @@ Once the report is out, if step 5 will not run, change the ledger's first line t
 Done when: all seven categories are present; the authorization outcomes match the actions actually sent, row by row;
 every line has a traceable deliverable and acceptance evidence that lets someone outside the run decide whether
 to merge a PR left for a person, an aggregate PR or a local integration branch; every human-work item has followable steps or a wizard; no
-section of the report duplicates text that is of record elsewhere; when step 5 does not run, the ledger's first
+section of the report duplicates text that is of record elsewhere; with `meta.amended`, the merge-authorization
+question was in the same ask as the review pass, and every authorized PR was either sent after passing its merge gate
+and recorded in ledger field 5, or stays on the human-work list with the checks it failed; when step 5 does not run,
+the ledger's first
 line is the ended marker.
 
 ## 5. Eyes-on acceptance (conditional)

@@ -12,6 +12,8 @@
 //   node integrate.mjs pr-push     <state> <ticket> [--untested <test record>] [--repo <dir>]
 //   node integrate.mjs pr-merge    <state> <ticket> [--base <base branch>] [--ready | --merged] [--untested <test record>]
 //                                  [--repo <dir>]
+//   node integrate.mjs pr-merge    <state> <ticket> --authorized --head <reviewed head SHA> --base <base branch>
+//                                  [--repo <dir>]
 //   node integrate.mjs patch-id    <state> <ticket> --from <ref> [--repo <dir>]
 //   node integrate.mjs merge       <state> <ticket> --worktree <integration worktree> [--branch <ticket branch>]
 //                                  [--local <ticket file> [--checks <text>]] [--push]
@@ -136,8 +138,8 @@
 // pr-merge     integrate: ticket-pr only (#194). Brings a reviewed ticket-level PR (recorded with pr-open) to
 //              mergeable: the ticket is queued or integrating (a first call moves it queued → integrating; #196:
 //              --ready also takes awaiting-ci and --merged also takes awaiting-merge, the waiting stages tick
-//              parks the ticket in between the phases), and the
-//              script itself never polls and never sends the merge. Three calls, each one phase:
+//              parks the ticket in between the phases), and the script itself never polls and never sends the
+//              merge. Three calls, each one phase, and a fourth after the run (--authorized, #243):
 //                (default)  Phase "push": syncs the base, then pushes the ticket branch.
 //                             - not stacked: `git merge` of `origin/<--base>` (`--base` is the base branch, required
 //                               here; refused when `origin/<--base>` is not a commit) into the ticket branch, in the
@@ -181,9 +183,37 @@
 //                           SHA is recorded (`state.mjs merge`, in integrating or awaiting-merge), the ticket becomes delivered, and the cleanup
 //                           removes the ticket's worktree and local branch (`git branch -D`: the merge lives on the
 //                           remote). The remote branch is never deleted here: it is deleted with the merge itself
-//                           only when the authorization scope allows the host that.
+//                           only when the authorization scope allows the host that. #243: it also takes a delivered
+//                           ticket left for a person (a merge the user authorized at the handoff): the merge SHA is
+//                           recorded on it as above and its left-for-human record cleared (`state.mjs set
+//                           --left-for-human none`).
 //                           Output: { "format", "command": "pr-merge", "phase": "merged", "ticket", "line", "pr",
 //                                     "branch", "stacked", "merge": "<sha>", "stage": "delivered", "cleanup" }
+//                --authorized  Phase "authorized" (#243), a call of its own: the merge gate of a PR left for a person
+//                           whose acceptance a ruling amended, once the user authorized its merge at the handoff
+//                           (have-it-all-done's step 4). The ticket must be delivered with a left-for-human record and
+//                           no merge (refused, 3, otherwise); `--head` is the reviewed head (tick's wrap-up
+//                           `meta.amended[].head`: the PR head whose CI was green when the PR was made ready), `--base`
+//                           the base branch. Every check runs, none is skipped for the authorization:
+//                             review  the ticket's latest review is a pass;
+//                             head    `gh pr view <PR> --json headRefOid,state`: the PR is OPEN and its head is
+//                                     `--head` (nothing was pushed after the review);
+//                             stack   the PR is in no stack (#199: a PR in a stack merges only with `gh stack merge`,
+//                                     which binds no head; it stays left for a person);
+//                             ci      ci.mjs verdict on the ticket branch at `--head` (with `--pr origin/<base>`) is
+//                                     green;
+//                             gate    merge-gate.mjs (as --ready runs it) decides merge or queue.
+//                           All pass: the host gets `gh pr merge <PR> --match-head-commit <--head>` to run with its own
+//                           tool (never `--admin`, never auto-merge; GitHub refuses the merge when the head moved
+//                           since), then --merged records it. Any fails: nothing is sent, the PR stays left for a
+//                           person on the human-work list with the failed checks. Writes nothing either way.
+//                           Output: { "format", "command": "pr-merge", "phase": "authorized", "ticket", "line", "pr",
+//                                     "branch", "stacked", "base", "head",
+//                                     "checks": { "review": { "ok", "verdict" }, "head": { "ok", "prHead", "state" },
+//                                                 "stack": { "ok", "stacked" }, "ci": { "ok", "verdict", "sha" },
+//                                                 "gate": { "ok", "decision", "reason" } },
+//                                     "failed": ["<check>"],
+//                                     "send": { "status": "host", "command" } | { "status": "human" } }
 // patch-id     integrate: ticket-pr only (#199). The patch-id of this ticket's own change: `git diff` from the merge
 //              base of `--from` and the ticket branch to the branch, through `git patch-id --stable` (line numbers
 //              and whitespace do not count). tick takes it when a stacked ticket's review passes, against its fixed
@@ -380,6 +410,7 @@ import { main as stateMain, load, leadOf, TERMINAL, profileOf } from './state.mj
 import { mergeCommand, ticketOwners } from './merges.mjs';
 import { scan, ownRows, lastRecordIndex, sectionAt } from './ticket.mjs';
 import { main as gateMain } from './merge-gate.mjs';
+import { verdict as ciVerdict } from './ci.mjs';
 import { readRecords, summarize, untestedLines } from './run-test.mjs';
 
 export const FORMAT = 'sorry-matt/integrate@1';
@@ -913,19 +944,11 @@ function prMergeReady(ctx, id, s, flags) {
   // #242: the review's timeouts are known now, before the PR leaves draft and the merge is sent
   const untested = syncUntested(ctx, repo, pr, flags.untested);
   ctx.gh(['pr', 'ready', String(pr)], repo);
-  const slug = parseJson(ctx.gh(['repo', 'view', '--json', 'nameWithOwner'], repo))?.nameWithOwner;
-  if (typeof slug !== 'string' || !/^[^/\s]+\/[^/\s]+$/.test(slug)) throw new Error(`gh repo view printed no nameWithOwner: ${String(slug)}`);
-  const r = gateMain(['--repo', slug, '--base', flags.base], {
-    cwd: repo,
-    gh: ctx.gh,
-    git: (args, cwd) => spawnSync('git', args, { cwd, encoding: 'utf8', maxBuffer: 64 << 20 }),
-  });
-  if (r.code !== 0) throw new Error(`merge-gate.mjs exited ${r.code}: ${r.err.trim()}`);
-  const gate = JSON.parse(r.out);
+  const gate = runGate(ctx, repo, flags.base);
   // The script never sends the merge: on "merge" or "queue" the command goes to the host, never --admin, never
   // auto-merge; on "human" nothing is sent.
   // #199: a PR in a stack — stacked itself, or with a live ticket stacked on it — merges with gh stack merge only
-  const inStack = parent !== null || Object.values(s.tickets).some((o) => o.stackParent === id && !['stuck', 'awaiting-ruling'].includes(o.stage));
+  const inStack = inAStack(s, id, parent);
   const send = ['merge', 'queue'].includes(gate.decision)
     ? { status: 'host', command: mergeCommand(pr, { stacked: inStack }) }
     : { status: 'human' };
@@ -948,16 +971,72 @@ function prMergeMerged(ctx, id, s) {
   if (!t.merges.some((m) => m.sha === sha)) state(ctx, 'merge', id, sha);
   // `state.mjs merge` never moves the stage: after the writes above the ticket is integrating unless it entered delivered.
   if (t.stage !== 'delivered') state(ctx, 'stage', 'delivered', id);
+  // #243: a PR left for a person and merged after all (the handoff's one-click authorization) is no longer left
+  if (t.leftForHuman !== null) state(ctx, 'set', id, '--left-for-human', 'none');
   const cleanup = cleanBranch(repo, branch, `${id} is merged and recorded`, true);
   return { out: prMergeOut('merged', id, t, { merge: sha, stage: 'delivered', cleanup }) };
 }
 
+/**
+ * #243, phase "authorized": the merge gate of a PR left for a person whose merge the user authorized at the handoff.
+ * Every check runs and is reported; only when all pass does the host get the merge command, bound to the reviewed
+ * head. Writes nothing.
+ */
+function prMergeAuthorized(ctx, id, s, flags) {
+  const repo = ctx.repo;
+  const { t, branch, pr, parent } = prMergeTicket(ctx, s, id, ['delivered']);
+  if (t.merges.length) throw new Refusal(`${id} is merged already (${t.merges.at(-1).sha}); nothing is left for a person`);
+  if (t.leftForHuman === null) throw new Refusal(`${id} is not left for a person; --authorized is for a PR left for a person to merge`);
+  checkBase(id, t, flags.base);
+  const head = flags.head;
+  const latest = t.reviews.at(-1) ?? null;
+  const view = parseJson(ctx.gh(['pr', 'view', String(pr), '--json', 'headRefOid,state'], repo));
+  const stacked = inAStack(s, id, parent);
+  const ci = ciVerdict({ branch, sha: head, cwd: repo, pr: `origin/${flags.base}` }, ctx.gh, (cwd, args) => run('git', ['-C', cwd, ...args]));
+  const gate = runGate(ctx, repo, flags.base);
+  const checks = {
+    review: { ok: latest?.verdict === 'pass', verdict: latest?.verdict ?? null },
+    head: { ok: view?.state === 'OPEN' && view?.headRefOid === head, prHead: view?.headRefOid ?? null, state: view?.state ?? null },
+    // #199: a PR in a stack merges with gh stack merge only, which binds no head: it stays left for a person
+    stack: { ok: !stacked, stacked },
+    ci: { ok: ci.verdict === 'green', verdict: ci.verdict, sha: head },
+    gate: { ok: ['merge', 'queue'].includes(gate.decision), decision: gate.decision, reason: gate.reason },
+  };
+  const failed = Object.keys(checks).filter((k) => !checks[k].ok);
+  // The script never sends the merge (never --admin, never auto-merge); --match-head-commit has GitHub refuse a head
+  // that moved between this check and the merge
+  const send = failed.length ? { status: 'human' } : { status: 'host', command: `${mergeCommand(pr)} --match-head-commit ${head}` };
+  return { out: prMergeOut('authorized', id, t, { base: flags.base, head, checks, failed, send }) };
+}
+
+/** #199: a PR in a stack — stacked itself, or with a live ticket stacked on it. */
+const inAStack = (s, id, parent) => parent !== null || Object.values(s.tickets).some((o) => o.stackParent === id && !['stuck', 'awaiting-ruling'].includes(o.stage));
+
+/** merge-gate.mjs (unchanged, via its main) on `base`, with the repository slug gh reports. */
+function runGate(ctx, repo, base) {
+  const slug = parseJson(ctx.gh(['repo', 'view', '--json', 'nameWithOwner'], repo))?.nameWithOwner;
+  if (typeof slug !== 'string' || !/^[^/\s]+\/[^/\s]+$/.test(slug)) throw new Error(`gh repo view printed no nameWithOwner: ${String(slug)}`);
+  const r = gateMain(['--repo', slug, '--base', base], {
+    cwd: repo,
+    gh: ctx.gh,
+    git: (args, cwd) => spawnSync('git', args, { cwd, encoding: 'utf8', maxBuffer: 64 << 20 }),
+  });
+  if (r.code !== 0) throw new Error(`merge-gate.mjs exited ${r.code}: ${r.err.trim()}`);
+  return JSON.parse(r.out);
+}
+
 function prMerge(ctx, rest, flags) {
   if (rest.length !== 1) throw new UsageError('pr-merge takes exactly one ticket');
-  if (flags.ready && flags.merged) throw new UsageError('--ready and --merged are different calls: one phase at a time');
+  if ([flags.ready, flags.merged, flags.authorized].filter(Boolean).length > 1) throw new UsageError('--ready, --merged and --authorized are different calls: one phase at a time');
+  if (flags.head !== undefined && !flags.authorized) throw new UsageError('--head goes with --authorized');
+  if (flags.authorized) {
+    if (!flags.head || !/^[0-9a-f]{40}$/.test(flags.head)) throw new UsageError('pr-merge --authorized needs --head <the reviewed head SHA, 40 hex digits>');
+    if (!flags.base) throw new UsageError('pr-merge --authorized needs --base (the base branch) for merge-gate.mjs and the CI read');
+  }
   const [id] = rest;
   const s = load(ctx.state);
   ticketPrOnly(s, 'pr-merge');
+  if (flags.authorized) return prMergeAuthorized(ctx, id, s, flags);
   if (flags.merged) return prMergeMerged(ctx, id, s);
   if (flags.ready) return prMergeReady(ctx, id, s, flags);
   return prMergePush(ctx, id, s, flags);
@@ -1832,7 +1911,7 @@ const COMMANDS = {
   'ticket-init': [ticketInit, { branch: 'one', worktree: 'one', base: 'one', repo: 'one', now: 'one' }],
   'pr-open': [prOpen, { title: 'one', base: 'one', repo: 'one', now: 'one', untested: 'one' }],
   'pr-push': [prPush, { repo: 'one', now: 'one', untested: 'one' }],
-  'pr-merge': [prMerge, { base: 'one', ready: 'bool', merged: 'bool', repo: 'one', now: 'one', untested: 'one' }],
+  'pr-merge': [prMerge, { base: 'one', ready: 'bool', merged: 'bool', authorized: 'bool', head: 'one', repo: 'one', now: 'one', untested: 'one' }],
   'patch-id': [patchIdOf, { from: 'one', repo: 'one', now: 'one' }],
   merge: [merge, { worktree: 'one', branch: 'one', local: 'one', checks: 'one', push: 'bool', ci: 'bool', now: 'one' }],
   'ci-init': [ciInit, { worktree: 'one', repo: 'one', now: 'one' }],
