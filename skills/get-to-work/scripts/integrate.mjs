@@ -7,7 +7,8 @@
 //   node integrate.mjs line-init   <state> --branch <branch> [--worktree <path>] [--from <ref>] [--repo <dir>]
 //   node integrate.mjs ticket-init <state> <ticket> --branch <ticket branch> --worktree <path>
 //                                  [--base <base branch>] [--repo <dir>]
-//   node integrate.mjs pr-open     <state> <ticket> --title <text> [--base <base branch>] [--repo <dir>]
+//   node integrate.mjs pr-open     <state> <ticket> --title <text> [--base <base branch>] [--untested <test record>]
+//                                  [--repo <dir>]
 //   node integrate.mjs pr-push     <state> <ticket> [--repo <dir>]
 //   node integrate.mjs pr-merge    <state> <ticket> [--base <base branch>] [--ready | --merged] [--repo <dir>]
 //   node integrate.mjs patch-id    <state> <ticket> --from <ref> [--repo <dir>]
@@ -100,7 +101,9 @@
 //                  submit's output), and the body below is written onto it with `gh pr edit <number> --body`.
 //              Body: the ticket title (`--title`), then this ticket's commit subjects (oldest first, from
 //              `<cut point>..<branch>`, merge commits left out: #219, a base merge taken into the branch is not the
-//              ticket's change), then one final `Closes <ticket>` line — for a bundle (state.mjs `members`)
+//              ticket's change), then (#242) with `--untested <the ticket's test record>` an `Unverified (test
+//              timeout)` section listing the tests whose latest run timed out (run-test.mjs `summarize`; none, a
+//              missing file included, leaves the section out), then one final `Closes <ticket>` line — for a bundle (state.mjs `members`)
 //              one `Closes` line per member, the lead first, and the one PR is the lead's branch with the number
 //              recorded on the lead. Commit messages themselves carry no closing keyword. The number is recorded
 //              with `state.mjs set <ticket> --pr <number>` (skipped when already recorded). Refused for a ticket at
@@ -365,6 +368,7 @@ import { main as stateMain, load, leadOf, TERMINAL, profileOf } from './state.mj
 import { mergeCommand, ticketOwners } from './merges.mjs';
 import { scan, ownRows, lastRecordIndex, sectionAt } from './ticket.mjs';
 import { main as gateMain } from './merge-gate.mjs';
+import { readRecords, summarize, untestedLines } from './run-test.mjs';
 
 export const FORMAT = 'sorry-matt/integrate@1';
 const CONFLICT = 4;
@@ -680,11 +684,14 @@ const closeLines = (id, t) => [id, ...(t.members ?? [])].map((m) => `Closes ${m}
 
 /**
  * The PR body: the ticket title, this ticket's commit subjects (no merges: a base merge taken into the branch is not
- * the ticket's change, #219), one final `Closes` line per bundled ticket.
+ * the ticket's change, #219), the tests with no result (#242: their latest run in the test record `untested` timed
+ * out; the section only when there are some), one final `Closes` line per bundled ticket.
  */
-function prBody(repo, id, t, title, fromRef, branch) {
+function prBody(repo, id, t, title, fromRef, branch, untested) {
   const subjects = git(repo, 'log', '--no-merges', '--reverse', '--format=%s', `${fromRef}..refs/heads/${branch}`).split(/\r?\n/).filter(Boolean);
-  return [title, '', ...subjects.map((x) => `- ${x}`), '', ...closeLines(id, t)].join('\n');
+  const unverified = untested ? untestedLines(summarize(readRecords(untested)).untested) : [];
+  const section = unverified.length ? ['Unverified (test timeout): these tests were skipped at their time limit and have no result.', '', ...unverified, ''] : [];
+  return [title, '', ...subjects.map((x) => `- ${x}`), '', ...section, ...closeLines(id, t)].join('\n');
 }
 
 /** The ref this ticket's own commits are counted from: origin/<base>, or the upstream ticket's branch. */
@@ -709,7 +716,7 @@ function ensureCloses(ctx, repo, s, id, t, pr, flags, parent, branch) {
   const kept = body.trimEnd();
   // under a Closes line already there the missing ones join its block; under anything else, after a blank line
   const gap = /^closes\s/i.test(kept.split(/\r?\n/).at(-1).trim()) ? '\n' : '\n\n';
-  const next = blank ? prBody(repo, id, t, flags.title, bodyFrom(repo, s, id, parent, flags.base), branch) : `${kept}${gap}${missing.join('\n')}`;
+  const next = blank ? prBody(repo, id, t, flags.title, bodyFrom(repo, s, id, parent, flags.base), branch, flags.untested) : `${kept}${gap}${missing.join('\n')}`;
   ctx.gh(['pr', 'edit', String(pr), '--body', next], repo);
   return blank ? 'written' : 'appended';
 }
@@ -735,7 +742,7 @@ function prOpen(ctx, rest, flags) {
     // 2. push, then 3. create the draft
     const fromRef = bodyFrom(repo, s, id, parent, flags.base);
     git(repo, 'push', '-q', '-u', 'origin', branch);
-    const text = prBody(repo, id, t, flags.title, fromRef, branch);
+    const text = prBody(repo, id, t, flags.title, fromRef, branch, flags.untested);
     if (parent === null) {
       const out = String(ctx.gh(['pr', 'create', '--draft', '--base', flags.base, '--head', branch, '--title', flags.title, '--body', text], repo));
       const m = /\/pull\/(\d+)/.exec(out);
@@ -1768,7 +1775,7 @@ function stuck(ctx, rest, flags) {
 const COMMANDS = {
   'line-init': [lineInit, { branch: 'one', worktree: 'one', from: 'one', repo: 'one', now: 'one' }],
   'ticket-init': [ticketInit, { branch: 'one', worktree: 'one', base: 'one', repo: 'one', now: 'one' }],
-  'pr-open': [prOpen, { title: 'one', base: 'one', repo: 'one', now: 'one' }],
+  'pr-open': [prOpen, { title: 'one', base: 'one', repo: 'one', now: 'one', untested: 'one' }],
   'pr-push': [prPush, { repo: 'one', now: 'one' }],
   'pr-merge': [prMerge, { base: 'one', ready: 'bool', merged: 'bool', repo: 'one', now: 'one' }],
   'patch-id': [patchIdOf, { from: 'one', repo: 'one', now: 'one' }],

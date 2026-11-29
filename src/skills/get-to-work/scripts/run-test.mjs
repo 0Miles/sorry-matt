@@ -115,20 +115,22 @@ export function addTimeout(text, line, { heading = null } = {}) {
   return `${section}\n\n${block}\n${next < 0 ? '' : `\n${lines.slice(next).join('\n')}`}`;
 }
 
-/** The runs of a test record, oldest first; a missing file has none. */
-export function readRecords(path) {
-  if (!existsSync(path)) return [];
-  return readFileSync(path, 'utf8')
+/** The runs of a test record's text, oldest first; `name` names it in the error a line that is not JSON throws. */
+export function parseRecords(text, name = 'the test record') {
+  return String(text)
     .split(/\r?\n/)
     .filter((l) => l.trim())
     .map((l, i) => {
       try {
         return JSON.parse(l);
       } catch {
-        throw new Error(`${path}: line ${i + 1} is not JSON`);
+        throw new Error(`${name}: line ${i + 1} is not JSON`);
       }
     });
 }
+
+/** The runs of a test record, oldest first; a missing file has none. */
+export const readRecords = (path) => (existsSync(path) ? parseRecords(readFileSync(path, 'utf8'), path) : []);
 
 /** What a test record says: the untested commands (their latest run timed out), and whether the latest SHA has no result. */
 export function summarize(records) {

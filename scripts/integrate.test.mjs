@@ -1063,6 +1063,46 @@ test('pr-open (ticket-pr) pushes the branch, opens the draft PR with the body an
   assert.equal(readFileSync(join(dir, 'run-1.state.json'), 'utf8'), file, 'the recorded number is left as it is');
 });
 
+test('#242: pr-open --untested lists the tests whose latest run timed out before the Closes line; none leaves it out', (t) => {
+  // one ticket-pr line with one commit on #1; pr-open with --untested <file>; the body gh pr create was given
+  const bodyWith = (fill) => {
+    const gh = ghStub({
+      'pr list': () => (gh.of('pr', 'create').length ? '[{"number":12}]' : '[]'),
+      'pr create': 'https://github.com/o/r/pull/12\n',
+    });
+    const { dir, ok, work } = withPrLine(t, ['#1'], gh);
+    const wt = join(dir, 'wt-1');
+    ok('ticket-init', '#1', '--branch', 'run-1/01-a', '--worktree', wt, '--base', 'main');
+    work(wt, { 'one.md': 'one\n' }, '#1: add the thing');
+    const record = join(dir, 'tests', '1.jsonl');
+    fill(record);
+    ok('pr-open', '#1', '--title', 'Add the thing', '--base', 'main', '--untested', record);
+    const args = gh.of('pr', 'create')[0].args;
+    return args[args.indexOf('--body') + 1];
+  };
+  // no test record (the file is missing): the body is as without --untested
+  assert.equal(bodyWith(() => {}), 'Add the thing\n\n- #1: add the thing\n\nCloses #1');
+  const run = (command, result) => JSON.stringify({ command, result, limit: 10, elapsed: 600, log: '/logs/a.log', sha: 'abc1234', end: '2026-11-29T00:10:00Z' });
+  const record = (file) => {
+    mkdirSync(join(file, '..'), { recursive: true });
+    writeFileSync(file, [run('node --test a.test.mjs', 'timeout'), run('node --test b.test.mjs', 'pass')].join('\n') + '\n');
+  };
+  assert.equal(
+    bodyWith(record),
+    [
+      'Add the thing',
+      '',
+      '- #1: add the thing',
+      '',
+      'Unverified (test timeout): these tests were skipped at their time limit and have no result.',
+      '',
+      '- `node --test a.test.mjs` — limit 10 min, ran 600 s, sha abc1234, log /logs/a.log',
+      '',
+      'Closes #1',
+    ].join('\n'),
+  );
+});
+
 test('pr-open (ticket-pr) for a stacked ticket submits the stack, reads the number back, and writes the body', (t) => {
   const gh = ghStub({
     'pr list': () => (gh.of('stack', 'submit').length ? '[{"number":13}]' : '[]'),

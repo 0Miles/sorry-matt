@@ -159,6 +159,41 @@ test('#138: record green is refused (3) until the agent report the collect names
   assert.equal(checked, 1);
 });
 
+// #242: the agents run their tests through run-test.mjs; its test record decides what has no result.
+test('#242: green is refused (3) while every test at the latest SHA timed out; the untested ones reach the review and the wrap-up', (t) => {
+  const h = world(t);
+  const run = (command, result) => JSON.stringify({ command, cwd: '/wt', result, exit: result === 'pass' ? 0 : null, signal: null, limit: 10, start: '2026-11-29T00:00:00Z', end: '2026-11-29T00:10:00Z', elapsed: 600, log: '/logs/slow.log', sha: 'abc1234' });
+  let checked = 0;
+  h.policy.collect = (a) => {
+    if (a.meta.stage === 'implementing' && a.tickets[0] === '#1' && !checked) {
+      assert.equal(a.meta.testRecord, resolve(h.W, 'tick', 'tests', '1.jsonl'), 'the collect names the ticket test record');
+      assert.match(a.do, /no verification result/);
+      write(a.meta.agentReport, h.agentReport({ tickets: a.tickets, meta: a.meta }));
+      write(a.meta.testRecord, `${run('node --test slow.test.mjs', 'timeout')}\n`);
+      const r = h.tick('record', h.path, a.id, '--outcome', 'green');
+      assert.equal(r.code, 3, 'every test timed out: no green');
+      assert.match(r.err, /no verification result/);
+      assert.equal(h.state().tickets['#1'].stage, 'implementing', 'nothing moved');
+      // another test with a result at the same SHA: the round has one, and only the slow one is untested
+      write(a.meta.testRecord, `${run('node --test slow.test.mjs', 'timeout')}\n${run('node --test fast.test.mjs', 'pass')}\n`);
+      checked += 1;
+    }
+    return { implementing: 'green', expanding: 'reported', fixing: 'fixed', integrating: 'resolved' }[a.meta.stage];
+  };
+  assert.equal(h.untilDone().then, 'done');
+  assert.equal(checked, 1);
+  // the implementation spawn file writes the runner out with the default limit and the test record
+  const spawn = h.log.find((a) => a.kind === 'spawn' && a.step === 'spawn' && a.tickets[0] === '#1');
+  const brief = readFileSync(briefOf(spawn), 'utf8');
+  assert.ok(brief.includes(`--limit 10 --record "${resolve(h.W, 'tick', 'tests', '1.jsonl')}" --status "github:o/r#1" -- <test command>`), brief);
+  // the review's brief (the review host's spawn file, or a minimal reviewer's) lists the untested one
+  const review = h.log.find((a) => a.step === 'review' && a.tickets[0] === '#1');
+  assert.ok(readFileSync(briefOf(review), 'utf8').includes('  - `node --test slow.test.mjs` — limit 10 min, ran 600 s, sha abc1234, log /logs/slow.log\n'));
+  const wrap = h.log.find((a) => a.id === 'wrap-up');
+  assert.deepEqual(wrap.meta.untested, [{ ticket: '#1', commands: ['node --test slow.test.mjs'] }]);
+  assert.match(wrap.do, /unverified, test timeout/);
+});
+
 test('#138: a ticket in review with no agent report on file gets a judge to write it before the review spawn', (t) => {
   const h = world(t);
   const record = h.record;
