@@ -5,8 +5,9 @@
 // `timeout` of its own. A test past its limit is killed with its whole process tree, written into the ticket's status
 // record as "test timeout, skipped", and the agent goes on with the rest: a timeout is neither red nor an agent timeout.
 // A test that ends — an assertion failure included — keeps its own exit code: only a timeout is skipped. Every run,
-// whatever its result, is one line of the ticket's test record, with its start and end (#241 takes test time off the
-// stage time limits from them). This header is the single source of truth for that record and the status-record line.
+// whatever its result, is one line of the ticket's test record, with its start and end; the start (before the test
+// runs) and the end also go into the worktree's test-run log (deadline.mjs `startTestRun` / `endTestRun`), from which
+// #241 takes test time off the stage time limits, a test still running included. This header is the single source of truth for that record and the status-record line.
 // No dependencies: runs on a bare Node 20+ with git (and gh, for a GitHub status record).
 //
 // Usage
@@ -76,6 +77,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { UsageError, failure, gh, parseJson, run, runIfEntry } from './cli.mjs';
+import { startTestRun, endTestRun } from './deadline.mjs';
 
 export const FORMAT = 'sorry-matt/run-test@1';
 export const TIMEOUT_EXIT = 124;
@@ -343,6 +345,12 @@ function runOne(flags, command, deps) {
   mkdirSync(dirname(log), { recursive: true });
   const fd = openSync(log, 'w');
   const start = deps.clock();
+  // #241: the start and end go into the worktree's test-run log too, which deadline.mjs reads to take the test time
+  // off the agent's stage time limit; a --worktree that is no git worktree has none, and the test runs all the same
+  let testRun = null;
+  try {
+    testRun = startTestRun(cwd, { command, limit, now: start });
+  } catch {}
   let r;
   try {
     writeSync(fd, `$ ${command}\n`);
@@ -353,6 +361,11 @@ function runOne(flags, command, deps) {
     closeSync(fd);
   }
   const end = deps.clock();
+  if (testRun !== null) {
+    try {
+      endTestRun(cwd, testRun, { exit: r.timeout ? null : (r.status ?? null), timedOut: r.timeout, now: end });
+    } catch {}
+  }
   let sha = null;
   try {
     sha = run('git', ['rev-parse', 'HEAD'], cwd).trim() || null;
