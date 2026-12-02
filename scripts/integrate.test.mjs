@@ -920,27 +920,44 @@ test('--local under a Windows 8.3 short name of the worktree: a file not on disk
 
 // ---- integrate: ticket-pr (#193) -----------------------------------------------------------------------------------
 
-/** A recording `gh` stub: answers by the first two words of the call ("pr list", "stack add", …). */
+/**
+ * A recording `gh` stub: answers by the first two words of the call ("pr list", "stack add", …). `fn.fail[sub]`
+ * makes the default `gh stack <sub>` fail: 'before' anything is done, or 'after' (add only) the branch is created and
+ * checked out.
+ */
 function ghStub(answers = {}) {
   const calls = [];
   // #199 live run: as gh stack does — `view` fails on a branch in no stack, `init` adopts the branches it names, and
   // `add` creates the new branch on top in the cwd and checks it out
   const stacked = new Set();
   const current = (cwd) => execFileSync('git', ['-C', cwd, 'branch', '--show-current'], { encoding: 'utf8' }).trim();
+  // #245 live run, gh-stack 0.3.0: any gh stack call refuses a cwd whose branch is checked out in several worktrees
+  const holders = (cwd, b) =>
+    execFileSync('git', ['-C', cwd, 'worktree', 'list', '--porcelain'], { encoding: 'utf8' })
+      .split(/\r?\n/)
+      .filter((l) => l === `branch refs/heads/${b}`).length;
   const fn = (args, cwd, env) => {
     calls.push({ args, cwd, env });
+    if (args[0] === 'stack') {
+      const b = current(cwd);
+      if (b && holders(cwd, b) > 1) throw new Error(`branch "${b}" is checked out in multiple worktrees`);
+    }
     const a = answers[args.slice(0, 2).join(' ')];
     if (a === undefined && args[0] === 'stack') {
+      const fail = fn.fail[args[1]];
+      if (fail === 'before') throw new Error(`gh stack ${args[1]} failed`);
       if (args[1] === 'view' && !stacked.has(current(cwd))) throw new Error(`current branch "${current(cwd)}" is not part of a stack`);
       if (args[1] === 'init') for (const b of args.slice(2)) stacked.add(b);
       if (args[1] === 'add') {
         execFileSync('git', ['-C', cwd, 'checkout', '-q', '-b', args[2]], { stdio: 'ignore' });
+        if (fail === 'after') throw new Error(`gh stack add failed after creating ${args[2]}`);
         stacked.add(args[2]);
       }
       return '';
     }
     return typeof a === 'function' ? a({ args, cwd, env }) : (a ?? '');
   };
+  fn.fail = {};
   fn.calls = calls;
   fn.of = (first, second) => calls.filter((c) => c.args[0] === first && (second === undefined || c.args[1] === second));
   return fn;
@@ -995,34 +1012,144 @@ test('ticket-init (ticket-pr) cuts by the #188 fields: origin/<base>, the upstre
   assert.equal(gh.calls.length, 0, 'an unstacked ticket calls gh not at all');
 
   // stackParent set: cut from the upstream ticket branch; init + add join the upstream's stack, non-interactively.
+  // #245: the upstream's own worktree holds its branch, with work in progress, so gh stack runs there and only there.
   const upstreamTip = work(wt1, { 'one.md': 'one\n' }, '#1: first commit');
+  writeFileSync(join(wt1, 'one.md'), 'one, edited\n');
+  writeFileSync(join(wt1, 'draft.md'), 'not added\n');
+  const statusBefore = g(wt1, 'status', '--porcelain');
   st('set', '#2', '--stack-parent', '#1');
   const wt2 = join(dir, 'wt-2');
   const two = ok('ticket-init', '#2', '--branch', 'run-1/02-b', '--worktree', wt2);
   assert.deepEqual([two.from, two.head, two.stack], [upstreamTip, upstreamTip, ['init run-1/01-a', 'add run-1/02-b']]);
+  assert.deepEqual(two.created, { branch: true, worktree: true });
+  samePath(two.worktree, wt2);
+  assert.equal(git('rev-parse', 'refs/heads/run-1/02-b'), upstreamTip, 'cut at the upstream tip');
   assert.equal(g(wt2, 'symbolic-ref', '--short', 'HEAD'), 'run-1/02-b');
+  assert.equal(g(wt2, 'status', '--porcelain'), '', "the new worktree has none of the upstream's uncommitted work");
   // #199 live run: view (no stack yet) → init adopts the upstream branch → add cuts the ticket branch on top
   assert.deepEqual(gh.calls.map((c) => c.args), [['stack', 'view'], ['stack', 'init', 'run-1/01-a'], ['stack', 'add', 'run-1/02-b']]);
-  assert.equal(g(wt1, 'symbolic-ref', '--short', 'HEAD'), 'run-1/01-a', "the upstream's own worktree is left as it was");
+  assert.equal(g(wt1, 'symbolic-ref', '--short', 'HEAD'), 'run-1/01-a', "the upstream's own worktree is back on its branch");
+  assert.equal(g(wt1, 'rev-parse', 'HEAD'), upstreamTip);
+  assert.equal(g(wt1, 'status', '--porcelain'), statusBefore, 'its uncommitted changes and untracked files are as they were');
+  assert.equal(readFileSync(join(wt1, 'one.md'), 'utf8'), 'one, edited\n');
   for (const c of gh.calls) {
     assert.deepEqual(c.env, { GH_STACK_NO_UPDATE_NOTIFIER: '1' }, 'every gh stack call silences the update notifier');
-    samePath(c.cwd, wt2);
+    samePath(c.cwd, wt1);
   }
   const againTwo = ok('ticket-init', '#2', '--branch', 'run-1/02-b', '--worktree', wt2);
   assert.deepEqual([againTwo.created, againTwo.from, againTwo.stack], [{ branch: false, worktree: false }, null, []]);
   assert.equal(gh.calls.length, 3, 'a rerun reuses the branch and calls gh stack again not at all');
 
-  // An upstream that is in a stack already: view says so, and only `add` runs.
+  // An upstream that is in a stack already: view says so, and only `add` runs, in the upstream's worktree.
   st('set', '#3', '--stack-parent', '#2');
-  const three = ok('ticket-init', '#3', '--branch', 'run-1/03-c', '--worktree', join(dir, 'wt-3'));
+  const wt3 = join(dir, 'wt-3');
+  const three = ok('ticket-init', '#3', '--branch', 'run-1/03-c', '--worktree', wt3);
   assert.deepEqual(three.stack, ['add run-1/03-c']);
-  assert.deepEqual(gh.calls.at(-1).args, ['stack', 'add', 'run-1/03-c']);
+  assert.deepEqual(gh.calls.slice(3).map((c) => c.args), [['stack', 'view'], ['stack', 'add', 'run-1/03-c']]);
+  for (const c of gh.calls.slice(3)) samePath(c.cwd, wt2);
+  assert.equal(g(wt2, 'symbolic-ref', '--short', 'HEAD'), 'run-1/02-b');
+  assert.equal(g(wt3, 'symbolic-ref', '--short', 'HEAD'), 'run-1/03-c');
+  assert.equal(git('rev-parse', 'refs/heads/run-1/03-c'), upstreamTip);
 
   // waitingOn not empty: refused with 3, and no branch is cut.
   st('set', '#4', '--waiting-on', '#1');
   refused(/#4 is waiting on #1 to merge/, 'ticket-init', '#4', '--branch', 'run-1/04-d', '--worktree', join(dir, 'wt-4'), '--base', 'main');
   assert.throws(() => git('rev-parse', '--verify', 'refs/heads/run-1/04-d'), 'no branch for a waiting ticket');
   assert.equal(state().tickets['#4'].branch, null);
+});
+
+/** How many worktrees have `branch` checked out (git's own list). */
+const holdersOf = (git, branch) =>
+  git('worktree', 'list', '--porcelain')
+    .split(/\r?\n/)
+    .filter((l) => l === `branch refs/heads/${branch}`).length;
+
+test('#245 ticket-init (ticket-pr) stacks on an upstream branch no worktree holds: the new worktree checks it out and gh stack runs there', (t) => {
+  const gh = ghStub();
+  const { dir, git, g, ok, st, state, integrate, work } = withPrLine(t, ['#1', '#2'], gh);
+  const wt1 = join(dir, 'wt-1');
+  ok('ticket-init', '#1', '--branch', 'run-1/01-a', '--worktree', wt1, '--base', 'main');
+  const upstreamTip = work(wt1, { 'one.md': 'one\n' }, '#1: first commit');
+  git('worktree', 'remove', wt1);
+  assert.equal(holdersOf(git, 'run-1/01-a'), 0);
+  st('set', '#2', '--stack-parent', '#1');
+  const wt2 = join(dir, 'wt-2');
+  const argv = ['ticket-init', '#2', '--branch', 'run-1/02-b', '--worktree', wt2];
+
+  // a failing gh stack add: the worktree added for it is removed again, no branch is cut or recorded
+  gh.fail = { add: 'before' };
+  const failed = integrate(...argv);
+  assert.equal(failed.code, 1, failed.err);
+  assert.match(failed.err, /gh stack add failed/);
+  assert.equal(existsSync(wt2), false, 'the worktree added for the stack is removed');
+  assert.throws(() => git('rev-parse', '--verify', 'refs/heads/run-1/02-b'));
+  assert.equal(state().tickets['#2'].branch, null);
+  assert.equal(holdersOf(git, 'run-1/01-a'), 0);
+
+  gh.fail = {};
+  const before = gh.calls.length;
+  const two = ok(...argv);
+  assert.deepEqual([two.from, two.head, two.created], [upstreamTip, upstreamTip, { branch: true, worktree: true }]);
+  assert.deepEqual(two.stack, ['add run-1/02-b'], 'init went through on the failed run: only add runs');
+  samePath(two.worktree, wt2);
+  assert.equal(g(wt2, 'symbolic-ref', '--short', 'HEAD'), 'run-1/02-b');
+  assert.equal(git('rev-parse', 'refs/heads/run-1/02-b'), upstreamTip);
+  assert.equal(holdersOf(git, 'run-1/01-a'), 0, 'the upstream branch is left checked out nowhere');
+  assert.equal(state().tickets['#2'].branch, 'run-1/02-b');
+  for (const c of gh.calls) samePath(c.cwd, wt2);
+  assert.deepEqual(gh.calls.slice(before).map((c) => c.args), [['stack', 'view'], ['stack', 'add', 'run-1/02-b']]);
+
+  // the flag that let a second worktree check out the upstream branch is gone
+  for (const f of ['../src/skills/get-to-work/scripts/integrate.mjs', '../skills/get-to-work/scripts/integrate.mjs'])
+    assert.doesNotMatch(readFileSync(new URL(f, import.meta.url), 'utf8'), /--ignore-other-worktrees/, f);
+});
+
+test('#245 ticket-init (ticket-pr): gh stack init or add failing in the upstream worktree leaves it as it was and records no branch; a rerun completes the stack', (t) => {
+  const gh = ghStub();
+  const { dir, git, g, ok, st, state, integrate, work } = withPrLine(t, ['#1', '#2'], gh);
+  const wt1 = join(dir, 'wt-1');
+  ok('ticket-init', '#1', '--branch', 'run-1/01-a', '--worktree', wt1, '--base', 'main');
+  const upstreamTip = work(wt1, { 'one.md': 'one\n' }, '#1: first commit');
+  writeFileSync(join(wt1, 'one.md'), 'one, edited\n');
+  writeFileSync(join(wt1, 'draft.md'), 'not added\n');
+  const statusBefore = g(wt1, 'status', '--porcelain');
+  const upstreamAsItWas = (why) => {
+    assert.equal(g(wt1, 'symbolic-ref', '--short', 'HEAD'), 'run-1/01-a', why);
+    assert.equal(g(wt1, 'rev-parse', 'HEAD'), upstreamTip, why);
+    assert.equal(g(wt1, 'status', '--porcelain'), statusBefore, why);
+    assert.equal(readFileSync(join(wt1, 'one.md'), 'utf8'), 'one, edited\n', why);
+  };
+  st('set', '#2', '--stack-parent', '#1');
+  const wt2 = join(dir, 'wt-2');
+  const argv = ['ticket-init', '#2', '--branch', 'run-1/02-b', '--worktree', wt2];
+  const nothingCut = (why) => {
+    assert.throws(() => git('rev-parse', '--verify', 'refs/heads/run-1/02-b'), why);
+    assert.equal(state().tickets['#2'].branch, null, why);
+    assert.equal(existsSync(wt2), false, why);
+  };
+
+  gh.fail = { init: 'before' };
+  const r1 = integrate(...argv);
+  assert.equal(r1.code, 1, r1.err);
+  assert.match(r1.err, /gh stack init failed/);
+  upstreamAsItWas('after init failed');
+  nothingCut('after init failed');
+
+  // add creates the branch and switches the upstream worktree to it, then fails
+  gh.fail = { add: 'after' };
+  const r2 = integrate(...argv);
+  assert.equal(r2.code, 1, r2.err);
+  assert.match(r2.err, /gh stack add failed after creating run-1\/02-b/);
+  upstreamAsItWas('after add failed');
+  nothingCut('after add failed');
+
+  gh.fail = {};
+  const two = ok(...argv);
+  assert.deepEqual([two.from, two.head, two.stack], [upstreamTip, upstreamTip, ['add run-1/02-b']]);
+  assert.equal(g(wt2, 'symbolic-ref', '--short', 'HEAD'), 'run-1/02-b');
+  assert.equal(state().tickets['#2'].branch, 'run-1/02-b');
+  upstreamAsItWas('after the rerun');
+  for (const c of gh.calls) samePath(c.cwd, wt1);
 });
 
 test('pr-open (ticket-pr) pushes the branch, opens the draft PR with the body and Closes line, and records the number', (t) => {
