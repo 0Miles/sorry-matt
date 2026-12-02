@@ -4,9 +4,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
-import { basename, isAbsolute, relative, resolve } from 'node:path';
+import { basename, isAbsolute, join, relative, resolve } from 'node:path';
 import { main as tick } from '../src/skills/get-to-work/scripts/tick.mjs';
-import { LINE, git, Crash, world, distinct, briefOf, reportOf } from './tick-world.mjs';
+import { LINE, git, Crash, world, distinct, briefOf, reportOf, write, stage } from './tick-world.mjs';
 // #153: the finish's simplify pass is a spawn; the simplify agent judges first and reports applied, none or skipped.
 test('#153: the finish spawns the simplify agent in the foreground on the line, with the criteria in its brief', (t) => {
   const h = world(t);
@@ -325,4 +325,109 @@ test('#200: the ticket-pr finish skips the line delivery, passes the finish gate
   assert.equal(wrap.meta.humanWork[0].ticket, ID2);
   assert.match(wrap.meta.humanWork[0].text, /merge-gate\.mjs: merge, no-queue/);
   assert.match(wrap.do, /no aggregate PR/);
+});
+
+// ---- #253: stackOf under a stack of three and a ticket outside it ---------------------------------------------------
+
+test('#253: ticket-pr — a three-layer stack and an unstacked ticket: run passes the finish gate and hands out the wrap-up, each stacked row with its stack bottom first, the unstacked row with none', (t) => {
+  const h = world(t, { profile: { integrate: 'ticket-pr' }, extra: ['#3', '#4'] });
+  const [A, B, C, D] = h.ids;
+  write(join(h.W, 'freeze.json'), `${JSON.stringify({ preflight: { ok: true, checks: [{ name: 'gh-stack', ok: true, stack: true }] } })}\n`);
+  h.blockers[B] = [A]; // B on A, C on B; D on nothing
+  h.blockers[C] = [B];
+  h.change[C] = { path: 'c.js' };
+  h.change[D] = { path: 'd.js' };
+  // A's PR head CI runs until C has passed its review: the stack is whole before anything in it merges
+  const reviewed = ['queued', 'integrating', 'awaiting-ci', 'awaiting-merge', 'delivered'];
+  h.ci = (branch) => (branch === h.state().tickets[A].branch && !reviewed.includes(stage(h, C)) ? 'running' : 'green');
+  for (let i = 0; i < 14 && h.wakes.at(-1)?.at(-1)?.then !== 'done'; i += 1) h.runWake();
+  assert.equal(h.wakes.at(-1).at(-1).then, 'done', 'the run ends');
+  const s = h.state();
+  assert.deepEqual([A, B, C, D].map((id) => s.tickets[id].stackParent), [null, A, B, null]);
+  for (const id of h.ids) assert.equal(s.tickets[id].stage, 'delivered', id);
+  // run ran the finish gate itself (exit 0), and a later output of run hands out the wrap-up
+  const outs = h.wakes.flat();
+  const gate = outs.findIndex((o) => o.ran.some((x) => x.id === 'gate:finish' && x.exit === 0));
+  assert.ok(gate >= 0, 'run ran the finish gate and it passed');
+  assert.ok(outs.findIndex((o) => o.actions.some((a) => a.id === 'wrap-up')) >= gate, 'the wrap-up comes after the finish gate');
+  const wrap = distinct(h.log).find((a) => a.id === 'wrap-up');
+  assert.deepEqual(Object.fromEntries(wrap.meta.tickets.map((r) => [r.ticket, r.stack])), { '#1': ['#1', '#2', '#3'], '#2': ['#1', '#2', '#3'], '#3': ['#1', '#2', '#3'], '#4': null });
+});
+
+// ---- #251: a base sync recorded unresolved keeps the line's other flags ----------------------------------------------
+
+/**
+ * At the finish's simplify pass origin's main takes an a.js of its own, so merging it into the line (where #1 wrote
+ * a.js) conflicts and the sync-agent judge comes. `value` is what the host records with unresolved (null: no --value).
+ * Returns what the judge saw: the action and the line flag just before the record.
+ */
+function unresolvedSync(h, value = null) {
+  h.policy.simplify = () => {
+    write(join(h.repo, 'a.js'), 'the base\n');
+    git(h.repo, 'add', '-A');
+    git(h.repo, 'commit', '-q', '-m', 'the base moves');
+    git(h.repo, 'push', '-q', 'origin', 'main');
+    return { outcome: 'none', value: 'looked at the line: nothing to reuse or remove' };
+  };
+  const seen = [];
+  h.policy['sync-base'] = (a) => {
+    seen.push({ action: a, before: structuredClone(h.state().tick.flags[`line:${LINE}`]) });
+    return value === null ? 'unresolved' : { outcome: 'unresolved', value };
+  };
+  return seen;
+}
+
+test("#251: a base sync recorded unresolved keeps the line's observation ticket: unsynced comes first, then observations-final on that ticket", (t) => {
+  const h = world(t);
+  h.policy.review = (a) => (a.tickets[0] === '#1' ? { outcome: 'pass', observations: 1, preExisting: 0 } : 'pass');
+  const seen = unresolvedSync(h);
+  assert.equal(h.untilDone().then, 'done');
+  assert.deepEqual(seen.map((x) => x.action.id), [`sync-agent:${LINE}`]);
+  assert.equal(seen[0].before.observationsIssue, '#90', 'the line had its observation ticket before the record');
+  const baseSha = git(h.repo, 'rev-parse', 'origin/main');
+  assert.equal(seen[0].action.meta.baseSha, baseSha);
+  // without --value, unsynced is the step's baseSha; the line's other fields stay as they were
+  assert.deepEqual(h.state().tick.flags[`line:${LINE}`], { ...seen[0].before, unsynced: baseSha });
+  const ids = h.log.map((a) => a.id);
+  const unsynced = ids.indexOf(`unsynced:${LINE}`);
+  const final = ids.indexOf(`observations-final:${LINE}`);
+  assert.ok(unsynced >= 0, 'the unsynced step comes');
+  assert.ok(final > unsynced, 'observations-final comes after it');
+  assert.match(h.log[final].do, /^#90 holds the observations and pre-existing of line r1\/line-1\./);
+});
+
+test("#251: a base sync recorded unresolved with --value keeps the line's observation ticket and its follow-up decision; unsynced is the value", (t) => {
+  const h = world(t, { profile: { observations: 'follow-up' } });
+  h.policy.review = (a) => (a.tickets[0] === '#1' ? { outcome: 'pass', observations: 1, preExisting: 0 } : 'pass');
+  h.policy['follow-up'] = () => ({ outcome: 'skipped', value: 'each item is already resolved on the line' });
+  const value = git(h.repo, 'rev-parse', 'main'); // the first commit: a SHA other than the step's baseSha
+  const seen = unresolvedSync(h, value);
+  assert.equal(h.untilDone().then, 'done');
+  assert.deepEqual(seen.map((x) => x.action.id), [`sync-agent:${LINE}`]);
+  const { before } = seen[0];
+  assert.equal(before.observationsIssue, '#90');
+  assert.deepEqual([before.followUp.ticket, before.followUp.added], ['#90', false], 'the follow-up was decided before the base sync');
+  assert.notEqual(seen[0].action.meta.baseSha, value);
+  assert.deepEqual(h.state().tick.flags[`line:${LINE}`], { ...before, unsynced: value });
+  const ids = h.log.map((a) => a.id);
+  assert.ok(ids.indexOf(`observations-final:${LINE}`) > ids.indexOf(`unsynced:${LINE}`));
+});
+
+test('#251: merge-check recorded unresolved takes the same branch: the line flag keeps its observation ticket and follow-up', (t) => {
+  const h = world(t);
+  // A merge-check judge offers retry, stuck and awaiting-ruling; record handles merge-check and sync-base in one
+  // branch, so the judges here are seeded into the state with unresolved among their outcomes and a baseSha.
+  const s = h.state();
+  const kept = { observationsIssue: '#90', followUp: { ticket: '#90', added: false, reason: 'each item is already resolved on the line', at: '2026-05-01T10:00:00Z' } };
+  const baseSha = git(h.repo, 'rev-parse', 'main');
+  const other = 'f'.repeat(40);
+  s.tick.flags[`line:${LINE}`] = structuredClone(kept);
+  for (const id of ['#1', '#2']) {
+    s.tick.issued[`merge-check:${id}:h1`] = { kind: 'judge', step: 'merge-check', batch: 1, tickets: [id], line: LINE, outcomes: ['retry', 'stuck', 'awaiting-ruling', 'unresolved'], meta: { baseSha } };
+  }
+  writeFileSync(h.path, `${JSON.stringify(s, null, 2)}\n`);
+  h.record('merge-check:#1:h1', '--outcome', 'unresolved');
+  assert.deepEqual(h.state().tick.flags[`line:${LINE}`], { ...kept, unsynced: baseSha }, 'no --value: the step baseSha');
+  h.record('merge-check:#2:h1', '--outcome', 'unresolved', '--value', other);
+  assert.deepEqual(h.state().tick.flags[`line:${LINE}`], { ...kept, unsynced: other }, '--value: the value');
 });

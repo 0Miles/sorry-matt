@@ -2463,7 +2463,7 @@ function baseRedRevert(c, red, [tid, t]) {
     grew = false;
     for (const [id2, t2] of Object.entries(c.state.tickets)) {
       if (seen.has(id2)) continue;
-      if ((t2.stackParent !== null && seen.hast2.stackParent) || t2.waitingOn.some((x) => seen.has(x))) {
+      if ((t2.stackParent !== null && seen.has(t2.stackParent)) || t2.waitingOn.some((x) => seen.has(x))) {
         seen.add(id2);
         grew = true;
       }
@@ -2690,7 +2690,7 @@ function stackOf(c, id) {
     grew = false;
     for (const [k, t] of Object.entries(c.state.tickets)) {
       if (k === id || out.has(k) || t.stackParent === null) continue;
-      if (t.stackParent === id || out.hast.stackParent) {
+      if (t.stackParent === id || out.has(t.stackParent)) {
         out.add(k);
         grew = true;
       }
@@ -4779,7 +4779,7 @@ export function record(path, id, flags, now, deps) {
     case 'sync-base':
       if (outcome === 'retry') reissue(id.startsWith('merge-check:') ? id.replace('merge-check:', 'merge:') : `sync:${issued.line}`);
       else if (outcome === 'stuck' || outcome === 'awaiting-ruling') stageIf(tickets[0], outcome, flags.value ?? 'the merge failed');
-      else if (outcome === 'unresolved') book.flags[`line:${issued.line}`] = { unsynced: flags.value ?? meta.baseSha };
+      else if (outcome === 'unresolved') flag(`line:${issued.line}`).unsynced = flags.value ?? meta.baseSha; // #251: the line's other flags stay
       break;
     case 'failed':
       if (outcome === 'retry') reissue(meta.of);
