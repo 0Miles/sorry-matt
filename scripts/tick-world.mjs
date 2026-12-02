@@ -291,8 +291,9 @@ export function world(t, { profile = null, tracker = 'github', check = 'node -e 
   h.ghCalls = [];
   h.gh = (args, cwd) => {
     h.ghCalls.push(args);
-    // #198: `gh stack`, run by integrate.mjs in the ticket worktree (cwd): init and add record the stack; submit --auto
-    // pushes and opens the stacked draft PR on the parent ticket's branch (idempotent); push pushes; sync is h.stackSync
+    // #198: `gh stack`, run by integrate.mjs in the worktree holding the branch (cwd; #245): init and add record the
+    // stack; submit --auto pushes and opens the stacked draft PR on the parent ticket's branch (idempotent); push
+    // pushes; sync is h.stackSync
     if (args[0] === 'stack') {
       const branch = cwd ? git(cwd, 'rev-parse', '--abbrev-ref', 'HEAD') : null;
       // #199 live run: as gh stack does — view fails off a stack, init adopts, add creates the branch and checks it out

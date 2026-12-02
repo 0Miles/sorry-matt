@@ -66,12 +66,19 @@
 //                  refused when `origin/<--base>` is not a commit);
 //                - `stackParent` set: cut from the upstream ticket's recorded branch (refused when it has none, or
 //                  the branch is gone) by `gh stack` itself, non-interactively with explicit branch names (#199
-//                  live run: `gh stack add` runs only on a branch of the stack and creates the new branch): the new
-//                  worktree is added detached and checks out the upstream branch (`--ignore-other-worktrees`,
-//                  beside the upstream's own worktree; nothing is committed there); `gh stack init <upstream
-//                  branch>` (which adopts the existing branch) when `gh stack view` there says it is in no stack
-//                  yet, then `gh stack add <ticket branch>` cuts the ticket branch on top and checks it out. Run
-//                  only when the branch does not exist yet: a rerun reuses the branch and calls gh not at all. The output's "stack" lists the gh stack subcommands run
+//                  live run: `gh stack add` runs only on a branch of the stack and creates the new branch; #245:
+//                  gh-stack 0.3.0 refuses any call whose branch is checked out in more than one worktree, so every
+//                  call runs in the one worktree holding the upstream branch). Where it runs: when a worktree holds
+//                  the upstream branch (the upstream's own), there; else the new worktree, added detached, checks the
+//                  upstream branch out. There `gh stack init <upstream branch>` (which adopts the existing branch)
+//                  when `gh stack view` says it is in no stack yet, then `gh stack add <ticket branch>` cuts the
+//                  ticket branch on top and checks it out. The upstream's own worktree is then switched back to the
+//                  upstream branch, whether or not those calls failed (the same commit: its uncommitted changes and
+//                  untracked files come along both ways), and the ticket branch gets its worktree at `--worktree`.
+//                  On a failure (exit 1, nothing recorded) the ticket branch is deleted when nothing was committed
+//                  on it and a worktree added for it is removed, so the same ticket-init can run again. Run only
+//                  when the branch does not exist yet: a rerun reuses the branch and calls gh not at all. The
+//                  output's "stack" lists the gh stack subcommands run
 //                  (e.g. ["init <upstream>", "add <branch>"]; [] on a rerun or an unstacked ticket).
 //              `--base` outside ticket-pr is refused (2).
 //              The base rule (#219; ticket-init, pr-open, pr-merge and revert under ticket-pr, checked before
@@ -629,6 +636,56 @@ function stackCwd(repo, branch) {
   return holder.path;
 }
 
+/**
+ * #199, #245: cut `branch` on top of the upstream branch `from` (at `fromSha`) with `gh stack`, and give it a worktree
+ * at `wt`; the gh stack subcommands run are pushed to `stack`. `gh stack add` only runs on a branch of the stack and
+ * creates the new branch itself, and gh-stack 0.3.0 refuses any call whose branch is checked out in more than one
+ * worktree. So the calls run where the upstream branch is checked out, and only there:
+ *   - a worktree holds it (the upstream's own): view / init / add run in it; `add` switches it to the new branch, so
+ *     it is switched back to the upstream branch whatever happens (the same commit: uncommitted changes, untracked
+ *     files included, come along both ways), and the new branch then gets its own worktree at `wt`;
+ *   - none holds it: `wt` is added detached, checks out the upstream branch, and `add` leaves it on the new branch.
+ * On a failure the new branch is deleted when nothing was committed on it, and a worktree added here is removed, so
+ * the same ticket-init can run again from the start.
+ */
+function stackOnUpstream(ctx, from, fromSha, branch, wt, stack) {
+  const repo = ctx.repo;
+  const all = worktrees(repo);
+  const occupant = all.find((w) => samePath(w.path, wt));
+  if (occupant) throw new Refusal(`${wt} is already the worktree of ${occupant.branch ?? 'a detached HEAD'}`);
+  const holder = all.find((w) => w.branch === from)?.path ?? null;
+  const cwd = holder ?? wt;
+  try {
+    if (!holder) {
+      git(repo, 'worktree', 'add', '-q', '--detach', wt, from);
+      git(wt, 'checkout', '-q', from);
+    }
+    try {
+      let inStack = true;
+      try {
+        ghStack(ctx, cwd, 'view');
+      } catch {
+        inStack = false;
+      }
+      if (!inStack) {
+        ghStack(ctx, cwd, 'init', from);
+        stack.push(`init ${from}`);
+      }
+      ghStack(ctx, cwd, 'add', branch);
+      stack.push(`add ${branch}`);
+    } finally {
+      if (holder && currentBranch(holder) !== from) git(holder, 'checkout', '-q', from);
+    }
+    if (branchTip(repo, branch) === null) throw new Error(`gh stack add did not create ${branch}`);
+  } catch (e) {
+    if (!holder) tryGit(repo, 'worktree', 'remove', '--force', wt);
+    if (branchTip(repo, branch) === fromSha) tryGit(repo, 'branch', '-D', branch);
+    throw e;
+  }
+  if (!holder) return { branch: true, worktree: true, path: wt };
+  return { ...ensureWorktree(repo, branch, wt, null), branch: true };
+}
+
 /** ticket-init under integrate: ticket-pr — cut by the ticket's #188 fields (see the header). */
 function ticketInitPr(ctx, id, s, t, flags) {
   const repo = ctx.repo;
@@ -656,29 +713,7 @@ function ticketInitPr(ctx, id, s, t, flags) {
   const stack = [];
   let made;
   if (parent !== null && branchTip(repo, flags.branch) === null) {
-    // #199 live run: `gh stack add` only runs on a branch of the stack, and creates the new branch itself. So the
-    // worktree starts detached, checks out the upstream branch beside the upstream's own worktree
-    // (--ignore-other-worktrees: nothing is committed there), joins it to a stack when it is in none yet (`init`
-    // adopts an existing branch), and `add` cuts the ticket branch on top and checks it out.
-    const wt = ctx.path(flags.worktree);
-    const occupant = worktrees(repo).find((w) => samePath(w.path, wt));
-    if (occupant) throw new Refusal(`${wt} is already the worktree of ${occupant.branch ?? 'a detached HEAD'}`);
-    git(repo, 'worktree', 'add', '-q', '--detach', wt, from);
-    git(wt, 'checkout', '-q', '--ignore-other-worktrees', from);
-    let inStack = true;
-    try {
-      ghStack(ctx, wt, 'view');
-    } catch {
-      inStack = false;
-    }
-    if (!inStack) {
-      ghStack(ctx, wt, 'init', from);
-      stack.push(`init ${from}`);
-    }
-    ghStack(ctx, wt, 'add', flags.branch);
-    stack.push(`add ${flags.branch}`);
-    if (branchTip(repo, flags.branch) === null) throw new Error(`gh stack add did not create ${flags.branch}`);
-    made = { branch: true, worktree: true, path: wt };
+    made = stackOnUpstream(ctx, from, fromSha, flags.branch, ctx.path(flags.worktree), stack);
   } else made = ensureWorktree(repo, flags.branch, ctx.path(flags.worktree), from);
   if (t.branch !== flags.branch) state(ctx, 'set', id, '--branch', flags.branch);
   recordBase(ctx, id, t, flags.base);

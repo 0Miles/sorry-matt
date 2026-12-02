@@ -39,9 +39,16 @@ gh-stack 0.3.0，全程非互動，`GH_STACK_NO_UPDATE_NOTIFIER=1`。
 用線上分支的 `integrate.mjs` 對 A（issue #8）與疊在 A 上的 B（issue #9）跑完一輪：
 
 - **`gh stack add` 只在 stack 的分支上跑，而且自己建新分支**：在下游自己的 worktree（已在下游分支上）跑
-  `gh stack init <上游>` 後 `gh stack add <下游>` 會失敗（`current branch ... is not part of a stack`）。可行的順序：
-  下游 worktree 以 detached 建出，`git checkout --ignore-other-worktrees <上游分支>`，`gh stack view` 失敗才
-  `gh stack init <上游分支>`（`init` 會採用已存在的分支），再 `gh stack add <下游分支>`。`ticket-init` 照此實作。
+  `gh stack init <上游>` 後 `gh stack add <下游>` 會失敗（`current branch ... is not part of a stack`）。
+- **同一分支被多個 worktree checkout 時，gh-stack 0.3.0 拒絕任何呼叫**（#245，run `2026-11-29-open-issues`：
+  `branch "<上游>" is checked out in multiple worktrees`，exit 1），所以原本以 `--ignore-other-worktrees` 讓下游
+  worktree 也 checkout 上游分支的作法不能用。`ticket-init` 現在的順序：上游分支已由上游自己的 worktree 持有時，
+  `gh stack view` 在那個 worktree 跑，失敗才 `gh stack init <上游分支>`（`init` 會採用已存在的分支），再
+  `gh stack add <下游分支>`（它把那個 worktree 切到下游分支）；之後不論成敗都把那個 worktree `git checkout` 回上游
+  分支（同一個 commit，未 commit 的變更跟著帶過去再帶回來），再為下游分支在 `--worktree` 建 worktree。沒有
+  worktree 持有上游分支時，下游 worktree 以 detached 建出、checkout 上游分支，同樣的 `view`／`init`／`add` 在
+  那裡跑。中途失敗時刪掉沒有 commit 的下游分支、移除為它新建的 worktree，同一個指令可以重跑。這是主持人在那個 run
+  手動跑通的繞法；上游 agent 剛好在 `add` 與切回之間 commit 的話，那個 commit 會落到下游分支上，這個風險接受。
 - `.git/gh-stack` 是 repo 層級的 JSON（所有 worktree 共用）；`gh stack merge <數字>` 先當 stack 編號、再當 PR 編號，
   stack 與 PR 共用編號序列，所以不會撞。
 - A：`pr-merge --ready` 給 `gh stack merge 10 --yes --squash`（B 疊在它上面），squash 合併成功，`Closes #8` 生效。
