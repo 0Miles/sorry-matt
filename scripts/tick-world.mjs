@@ -81,7 +81,8 @@ export const localTicket = (id, title) => `# ${title}\n\nThe ticket text of ${id
 
 /**
  * A run with two tickets on one line, set up as the freeze leaves it: #1 and #2 on GitHub, or (`tracker: 'local'`)
- * two ticket files under TICKETS_DIR. `h.ids` holds the two ids. `check` is the contract's Full checks. `main` is the
+ * two ticket files under TICKETS_DIR. `h.ids` holds the two ids, then `extra`'s: more GitHub tickets on the same line,
+ * each titled `Ticket <id>`, its predicted file `x<n>.txt` (#253). `check` is the contract's Full checks. `main` is the
  * tick.mjs the run goes through: src's by default, dist's (skills/get-to-work/scripts) for a replay that pins the copy
  * the plugin loads (#222).
  */
@@ -159,8 +160,9 @@ function copyGit(from, dir) {
   }
 }
 
-export function world(t, { profile = null, tracker = 'github', check = 'node -e "process.exit(0)"', main = tick } = {}) {
+export function world(t, { profile = null, tracker = 'github', check = 'node -e "process.exit(0)"', main = tick, extra = [] } = {}) {
   const local = tracker === 'local';
+  assert.ok(!local || !extra.length, 'extra tickets are GitHub tickets');
   // #195: under integrate: ticket-pr the line has no integration branch and no worktree (#193): every ticket is its
   // own pull request, cut from origin/<base>. The world then makes neither, records the line with no tip, and seeds
   // the state's tracker (state.mjs refuses the profile without a GitHub run).
@@ -190,8 +192,8 @@ export function world(t, { profile = null, tracker = 'github', check = 'node -e 
     ran: [], // #228: the absolute path of every script an exec ran for real
     wakes: [],
     reportsNext: [],
-    ids: [ID1, ID2],
-    titles: { [ID1]: 'First thing', [ID2]: 'Second thing' },
+    ids: [ID1, ID2, ...extra],
+    titles: { [ID1]: 'First thing', [ID2]: 'Second thing', ...Object.fromEntries(extra.map((id) => [id, `Ticket ${id}`])) },
     comments: {}, // GitHub: ticket id → the issue's comments, as `gh issue view --json comments` gives them
     issueState: {}, // #196: ticket id → the issue's state for `gh issue view --json state` (default CLOSED: `Closes` fired)
     blockers: {},
@@ -222,11 +224,12 @@ export function world(t, { profile = null, tracker = 'github', check = 'node -e 
   h.tick = (...args) => main([...args, '--now', h.iso()]);
 
   h.S('init', '--run', 'r1', ...(ticketPr ? ['--tracker', 'github'] : []));
-  h.S('add', ID1, ID2, '--line', h.line);
+  h.S('add', ...h.ids, '--line', h.line);
   if (!ticketPr) h.S('line', h.line, '--tip', tip);
   if (profile) h.S('profile', ...Object.entries(profile).flatMap(([k, v]) => [`--${k}`, String(v)]));
   write(join(W, 'files', `${numOf(ID1)}.txt`), 'a.txt\n');
   write(join(W, 'files', `${numOf(ID2)}.txt`), 'b.txt\n');
+  for (const id of extra) write(join(W, 'files', `${numOf(id)}.txt`), `x${numOf(id)}.txt\n`);
   const where = local ? ['--tracker', 'local', '--tickets-dir', TICKETS_DIR] : ['--tracker', 'github', '--repo', REPO];
   const s = h.tick('setup', path, ...where, '--root', repo, '--base', 'main', '--worktrees', join(dir, 'wts'));
   assert.equal(s.code, 0, s.err);

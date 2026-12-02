@@ -1456,6 +1456,37 @@ test('#199: a rebase that changes the stacked ticket\'s own patch sends it to a 
   assert.equal(tiers.length, 1, 'the recheck keeps the tier of the initial review');
 });
 
+test('#253: a base red caused by the bottom of a stack reverts it with the ticket stacked on it as a dependent', (t) => {
+  const h = world(t, { profile: { integrate: 'ticket-pr' } });
+  const [ID1, ID2] = h.ids;
+  freezeWithStack(h);
+  h.blockers[ID2] = [ID1];
+  const work = h.work;
+  h.work = (agent, tid) => (tid === ID2 ? undefined : work(agent, tid)); // #2's agent is still at work when the base turns red
+  const initSha = git(h.repo, 'rev-parse', 'origin/main');
+  let reverted = false;
+  // the PR heads green; the base red once #1 is merged, until the revert lands
+  h.ci = (branch, sha) => (branch !== 'main' ? 'green' : !reverted && sha !== initSha && h.state().tickets[ID1].merges.length ? 'red' : 'green');
+  h.policy['revert-send'] = (a) => {
+    h.mergeBranch(a.meta.branch); // the merge of the revert PR
+    git(h.repo, 'fetch', '-q', 'origin');
+    reverted = true;
+    return 'sent';
+  };
+  for (let i = 0; i < 12 && h.wakes.at(-1)?.at(-1)?.then !== 'done'; i += 1) h.wake();
+  assert.equal(h.wakes.at(-1).at(-1).then, 'done', 'the run ends');
+  const s = h.state();
+  assert.equal(s.tickets[ID2].stackParent, ID1);
+  const reverts = distinct(h.log).filter((a) => a.step === 'revert');
+  assert.deepEqual(reverts.map((a) => a.tickets[0]), [ID1], 'the bottom of the stack is reverted');
+  const argv = reverts[0].argv;
+  assert.deepEqual(argv.filter((x, i) => argv[i - 1] === '--dependent'), [ID2], 'the ticket stacked on it is its dependent');
+  assert.equal(s.tickets[ID1].stage, 'stuck');
+  assert.match(s.tickets[ID1].reason, /^base CI red at [0-9a-f]{40}; reverted /);
+  assert.equal(s.tickets[ID2].stage, 'awaiting-ruling', 'the stacked ticket gets the upstream-reverted handling');
+  assert.match(s.tickets[ID2].reason, /^upstream reverted: #1 \([0-9a-f]{40}\)$/);
+});
+
 // ---- one record call for a batch's results (the host's calls each read its whole context again) ---------------------
 
 test('record takes several results joined by +: a whole run recorded one batch per call ends as the one-by-one run does', (t) => {
