@@ -1494,6 +1494,89 @@ test('#253: a base red caused by the bottom of a stack reverts it with the ticke
   assert.match(s.tickets[ID2].reason, /^upstream reverted: #1 \([0-9a-f]{40}\)$/);
 });
 
+/** #256: the host as it is — an integrate.mjs refusal (exit 3) is recorded as its exit, and the failed judges are kept. */
+function hostRecordsRefusals(h) {
+  const exec = h.exec;
+  h.exec = (a) => (a.argv?.[1]?.endsWith('integrate.mjs') ? exec({ ...a, okExit: [...a.okExit, 3] }) : exec(a));
+  h.failed = [];
+  h.policy.failed = (a) => {
+    h.failed.push(a.id);
+    return 'settled';
+  };
+}
+
+test('#256: a base red reverting the bottom of a stack while the ticket stacked on it is in its push phase hands out none of its merge path next to the revert: no failed judge', (t) => {
+  const h = world(t, { profile: { integrate: 'ticket-pr' } });
+  const [ID1, ID2] = h.ids;
+  freezeWithStack(h);
+  h.blockers[ID2] = [ID1];
+  hostRecordsRefusals(h);
+  const initSha = git(h.repo, 'rev-parse', 'origin/main');
+  let reverted = false;
+  // the PR heads green; the base red once #1 is merged, until the revert lands. #2's agent reports as usual: its PR
+  // head is green and it walks into its push phase (unlike #253's replay, which keeps it implementing)
+  h.ci = (branch, sha) => (branch !== 'main' ? 'green' : !reverted && sha !== initSha && h.state().tickets[ID1].merges.length ? 'red' : 'green');
+  h.policy['revert-send'] = (a) => {
+    h.mergeBranch(a.meta.branch); // the merge of the revert PR
+    git(h.repo, 'fetch', '-q', 'origin');
+    reverted = true;
+    return 'sent';
+  };
+  let atRevert = null;
+  const exec = h.exec;
+  h.exec = (a) => {
+    if (a.step === 'revert') atRevert = stage(h, ID2);
+    return exec(a);
+  };
+  for (let i = 0; i < 14 && h.wakes.at(-1)?.at(-1)?.then !== 'done'; i += 1) h.wake();
+  assert.equal(h.wakes.at(-1).at(-1).then, 'done', 'the run ends');
+  assert.ok(['integrating', 'awaiting-ci', 'awaiting-merge'].includes(atRevert), `the stacked ticket is in its push phase when the revert runs (${atRevert})`);
+  assert.deepEqual(h.failed, [], 'no failed judge');
+  assert.deepEqual(h.log.filter((a) => a.id.startsWith('failed:')).map((a) => a.id), []);
+  const s = h.state();
+  assert.equal(s.tickets[ID2].stackParent, ID1);
+  assert.equal(s.tickets[ID1].stage, 'stuck');
+  assert.equal(s.tickets[ID2].stage, 'awaiting-ruling', 'the stacked ticket gets the upstream-reverted handling');
+  assert.match(s.tickets[ID2].reason, /^upstream reverted: #1 \([0-9a-f]{40}\)$/);
+  // every list from the first that hands out the revert to the last that does carries no merge path action of its
+  // dependent: pr-sync, pr-ready, pr-ci, pr-send, pr-merged or a stage change
+  const mergePath = (a) => a.tickets?.includes(ID2) && (/^(pr-sync|pr-ready|pr-ci|pr-send|pr-merged):/.test(a.id) || a.step === 'stage');
+  const lists = h.wakes.flat();
+  const hasRevert = (o) => o.actions.some((a) => a.step === 'revert');
+  const first = lists.findIndex(hasRevert);
+  assert.ok(first >= 0, 'the revert is handed out');
+  for (const o of lists.slice(first, lists.findLastIndex(hasRevert) + 1)) {
+    assert.deepEqual(o.actions.filter(mergePath).map((a) => a.id), [], 'no merge path action of the dependent while the revert is open');
+  }
+});
+
+test('#256: a refused pr-ready (exit 3) with no base red is still a failed judge: retry runs it again', (t) => {
+  const h = world(t, { profile: { integrate: 'ticket-pr' } });
+  const [ID1] = h.ids;
+  hostRecordsRefusals(h);
+  let refused = null;
+  const exec = h.exec;
+  h.exec = (a) => {
+    if (a.step !== 'pr-ready' || a.tickets[0] !== ID1 || refused) return exec(a);
+    // a pull request base recorded apart from --base: integrate.mjs refuses the ready phase (checkBase)
+    h.S('set', ID1, '--pr-base', 'elsewhere');
+    refused = a.id;
+    const code = exec(a);
+    assert.equal(code, 3, 'pr-merge --ready refuses');
+    h.S('set', ID1, '--pr-base', 'main');
+    return code;
+  };
+  h.policy.failed = (a) => {
+    h.failed.push(a.id);
+    return 'retry';
+  };
+  h.untilDone();
+  assert.ok(refused, 'pr-ready ran');
+  assert.deepEqual(h.failed, [`failed:${refused}`], 'the refusal is a failed judge on pr-ready');
+  assert.equal(h.log.filter((a) => a.id === refused).length, 2, 'refused, then run again on retry');
+  assert.equal(stage(h, ID1), 'delivered');
+});
+
 // ---- one record call for a batch's results (the host's calls each read its whole context again) ---------------------
 
 test('record takes several results joined by +: a whole run recorded one batch per call ends as the one-by-one run does', (t) => {
