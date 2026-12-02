@@ -56,12 +56,18 @@
 //                                                    // profile's expand: skip when the snapshot has no
 //                                                    // criteria, criteria otherwise
 //     "testLimit":    <minutes>,                       // #242: the ledger's budget: timeout-test
-//     "testRecord":   "<absolute path>" }              // #242: the ticket's test record (run-test.mjs --record)
+//     "testRecord":   "<absolute path>",               // #242: the ticket's test record (run-test.mjs --record)
+//     "stack":        { "ticket": "<upstream ticket>", "branch": "<upstream branch>" } | null }
+//                                                    // #245: the upstream a stacked ticket is cut from while it
+//                                                    // is under way; null or missing: not stacked
 //   The ticket and its tracker come from the snapshot (`id`, `tracker`, `source`); the expansion block is every
 //   `expansions[].text` of the snapshot, a blank line apart, or none; the project command contract is
 //   `<worktree>/docs/agents/commands.md` when that file exists, else none. The acceptance source is a choice
 //   placeholder of the template, `{criteria=<text> | ticket-text=<text>}`: the spawn file carries the text of the
-//   key `acceptance` names, in the template's own language (ticket-text: the ticket text is the acceptance). The test
+//   key `acceptance` names, in the template's own language (ticket-text: the ticket text is the acceptance). Stacked
+//   on is one too, `{stacked=<text> | none=<text>}`: with `stack` the text of `stacked`, its `<ticket>` and `<branch>`
+//   replaced by the upstream ticket and branch (it says the upstream is being implemented at the same time and its
+//   branch is the reference for interfaces); without it the text of `none`. The test
 //   runner (#242) is run-test.mjs's `run` with every flag filled (`runnerCommand`): the worktree, the limit, the test
 //   record and the status record (`github:<source>#<n>`, or `local:<worktree>/<snapshot id>`); the agent puts its
 //   test command after `--`.
@@ -207,14 +213,16 @@ const orNull = (ok) => (v) => v === null || ok(v);
 const indent = (value, pad) => value.replace(/\n(?=[^\n])/g, `\n${pad}`);
 
 /**
- * The fill of a choice placeholder `{<key>=<text> | <key>=<text>}`: the text of `key`. A placeholder without that
- * key means the template and the script changed apart.
+ * The fill of a choice placeholder `{<key>=<text> | <key>=<text>}`: the text of `key`, each `<name>` in it that `vars`
+ * has replaced by its value. A placeholder without that key means the template and the script changed apart.
  */
-export function choose(key) {
+export function choose(key, vars = {}) {
   return (placeholder, templatePath) => {
     for (const option of placeholder.slice(1, -1).split('|')) {
       const at = option.indexOf('=');
-      if (at > 0 && option.slice(0, at).trim() === key) return option.slice(at + 1).trim();
+      if (at > 0 && option.slice(0, at).trim() === key) {
+        return option.slice(at + 1).trim().replace(/<(\w+)>/g, (m, name) => (Object.hasOwn(vars, name) ? vars[name] : m));
+      }
     }
     throw new Error(`${templatePath}: the placeholder ${placeholder} has no ${key}=: the template and the script changed apart`);
   };
@@ -271,6 +279,10 @@ function implement(values) {
   const bodyFile = need(values, 'bodyFile');
   const sendBackFile = need(values, 'sendBackFile', orNull(text), 'a file path or null');
   const acceptance = need(values, 'acceptance', (v) => v === 'criteria' || v === 'ticket-text', '"criteria" or "ticket-text"');
+  // #245: missing reads as null, so a values file written before it still reads
+  const stack = values.stack ?? null;
+  if (stack !== null && !(typeof stack === 'object' && text(stack.ticket) && text(stack.branch)))
+    throw new UsageError('stack must be null or { "ticket": "<upstream ticket>", "branch": "<upstream branch>" }');
 
   const snapshot = readJson(snapshotPath);
   const wrong = () => new Error(`${snapshotPath} is not a sorry-matt acceptance snapshot`);
@@ -291,6 +303,7 @@ function implement(values) {
     worktree,
     branch,
     integration,
+    stack === null ? choose('none') : choose('stacked', { ticket: stack.ticket, branch: stack.branch }),
     indent(read(bodyFile).trim(), pad),
     expansion ? indent(expansion, pad) : 'none',
     choose(acceptance),

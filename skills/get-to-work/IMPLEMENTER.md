@@ -12,7 +12,11 @@ Change this file's placeholders together with what `brief.mjs` fills in. The acc
 placeholder: `brief.mjs` takes the text after `=` for the values file's `acceptance` (`criteria` or `ticket-text`), and
 tick gives `ticket-text` under the profile's `expand: skip` when the acceptance snapshot has no criteria (`criteria`
 when it has some); change its two texts together with the definition's
-section 1, item 3. Where the definition's rules overlap
+section 1, item 3. Stacked on is a choice placeholder too (#245): when the values file's `stack` has a value
+(`{ "ticket", "branch" }`, which tick fills in from the state's `stackParent` and the branch recorded on the upstream
+ticket, and gives null once the upstream is merged), `brief.mjs` takes the text after `stacked=` with `<ticket>` and
+`<branch>` replaced by the upstream ticket and its branch; when it is null or the key is missing, the text after
+`none=`. Where the definition's rules overlap
 `ASKING.md` sections 3 and 5, the report limit in `ASKING.md` section 7, or `have-it-all-done` section 0, change them
 together. Change the definition's section 2 commit message format together with the aggregate PR body in
 [`FINISH.md`](FINISH.md), finishing the run, and the ticket-level PR body `integrate.mjs pr-open` writes. Change the definition's section 1 read-only acceptance criteria together
@@ -33,6 +37,7 @@ Spawn file: this ticket's values. The rules you follow are in the body of the im
 - Ticket: {provider-native identifier} (tracker: {GitHub or Local Markdown})
 - Ticket worktree: {absolute path} (branch {ticket branch})
 - Integration branch: {integration branch}
+- Stacked on: {stacked=upstream ticket <ticket> (branch <branch>); the upstream is being implemented at the same time, and its branch is the reference for interfaces | none=none}
 - Ticket text: {full ticket text}
 - Expansion block: {the full `expansions[].text` from the acceptance snapshot, or none}
 - Acceptance source: {criteria=the acceptance criteria and the expansion block | ticket-text=the ticket text is the acceptance}

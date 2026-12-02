@@ -1669,6 +1669,7 @@ function implementBrief(c, id, t, p, after) {
         acceptance: acceptanceSource(c, id), // expand: skip with no criteria — the ticket text is the acceptance
         testLimit: c.limits['timeout-test'], // #242: run-test.mjs, written out in the spawn file
         testRecord: testRecordFile(c, id),
+        stack: upstreamUnderWay(c, t), // #245: the upstream a stacked ticket builds on, written out in the spawn file
       },
       null,
       2,
@@ -1676,6 +1677,16 @@ function implementBrief(c, id, t, p, after) {
   );
   const b = c.emit(exec(`brief:${id}:${p.n}`, 'brief', ['node', js('brief.mjs'), 'implement', values], { stdout: c.tick('brief', `${keyOf(id)}-${p.n}.json`), tickets: [id], line: t.line, after: [body.id, ...after] }));
   return { id: b, out };
+}
+
+/**
+ * #245: the upstream a stacked ticket is cut from, `{ ticket, branch }` from its stackParent and the branch recorded on
+ * that ticket, while the upstream is not merged yet (it is being implemented at the same time); null otherwise.
+ */
+function upstreamUnderWay(c, t) {
+  if (t.stackParent === null || upstreamMerged(c, t)) return null;
+  const branch = c.state.tickets[t.stackParent]?.branch;
+  return branch ? { ticket: t.stackParent, branch } : null;
 }
 
 /** The general-purpose spawn for a session without the agent type: brief.mjs's fallback of the spawn file `out`. */

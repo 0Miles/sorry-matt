@@ -1314,6 +1314,13 @@ test('#198: a ticket with one unmerged upstream is stacked on it once it has a b
   const b2 = s.tickets[ID2].branch;
   const stackCalls = h.ghCalls.filter((x) => x[0] === 'stack').map((x) => x.slice(0, 3).join(' '));
   assert.ok(stackCalls.includes(`stack init ${b1}`) && stackCalls.includes(`stack add ${b2}`), stackCalls.join('; '));
+  // #245: the spawn file of the stacked ticket names its upstream ticket and branch; the upstream's says none
+  const implementOf = (id) => distinct(h.log).find((a) => a.kind === 'spawn' && a.spawn.description === `implement ${id}`);
+  const valuesOf = (id) => JSON.parse(readFileSync(briefOf(implementOf(id)).replace(/\.md$/, '.values.json'), 'utf8'));
+  assert.deepEqual(valuesOf(ID2).stack, { ticket: ID1, branch: b1 });
+  assert.equal(valuesOf(ID1).stack, null);
+  const line = readFileSync(briefOf(implementOf(ID2)), 'utf8').split('\n').find((l) => /^- (Stacked on: |疊在上游：)/.test(l));
+  assert.ok(line?.includes(ID1) && line.includes(b1), line);
   for (let i = 0; i < 3; i += 1) h.wake();
   s = h.state();
   assert.equal(s.tickets[ID1].stage, 'awaiting-ci');

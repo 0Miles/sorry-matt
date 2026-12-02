@@ -206,6 +206,29 @@ test('#128 D3: acceptance ticket-text writes that the ticket text is the accepta
   }
 });
 
+test('#245: a stacked ticket names its upstream ticket and branch, and that the upstream is under way; an unstacked one says none', (t) => {
+  const upstream = { ticket: '#71', branch: 'r1/71-gears' };
+  for (const [entry, stackedLine, noneLine] of [
+    [main, '- 疊在上游：上游票 #71（分支 r1/71-gears）；上游同時實作中，介面以上游分支為準\n', '- 疊在上游：none\n'],
+    [
+      distMain,
+      '- Stacked on: upstream ticket #71 (branch r1/71-gears); the upstream is being implemented at the same time, and its branch is the reference for interfaces\n',
+      '- Stacked on: none\n',
+    ],
+  ]) {
+    for (const role of ['implement', 'fix', 'ci-fix']) {
+      const s = runImplement(t, { role, stack: upstream }, entry);
+      assert.equal(s.code, 0, s.err);
+      for (const text of [s.brief, s.fallback]) assert.ok(text.includes(stackedLine) && !text.includes(noneLine), `${role} stacked: ${JSON.stringify(stackedLine)} in\n${s.brief}`);
+      for (const overrides of [{ role, stack: null }, { role }]) {
+        const n = runImplement(t, overrides, entry);
+        assert.equal(n.code, 0, n.err);
+        for (const text of [n.brief, n.fallback]) assert.ok(text.includes(noneLine), `${JSON.stringify(overrides)}: ${JSON.stringify(noneLine)} in\n${n.brief}`);
+      }
+    }
+  }
+});
+
 test('#130: a ci-fix spawn for a ticket whose snapshot has no criteria, with acceptance ticket-text, says the ticket text is the acceptance', (t) => {
   for (const [entry, textLine] of [
     [main, '- 驗收來源：票面文字就是驗收\n'],
@@ -516,6 +539,9 @@ test('malformed values exit 2', (t) => {
     ['implement', { testLimit: 1.5 }],
     ['implement', { testLimit: '15' }],
     ['implement', { testRecord: 'tests/72.jsonl' }],
+    ['implement', { stack: '#71' }],
+    ['implement', { stack: { ticket: '#71' } }],
+    ['implement', { stack: { ticket: '#71', branch: ' ' } }],
     ['expand', { round: 0 }],
     ['expand', { round: '3' }],
     ['expand', { tracker: 'jira' }],
