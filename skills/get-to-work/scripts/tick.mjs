@@ -82,7 +82,9 @@
 //                    stepTicketPr and the verdict read again at the new head. A base that turns red after a merge
 //                    is a base-red episode (#197, prBaseRed): the earliest-red scan runs against the base, the red
 //                    is mapped to the causing ticket by merge order and merge SHA, and integrate.mjs revert opens a
-//                    revert PR (never a base push), merged as a prompting call once its own CI is green.
+//                    revert PR (never a base push), merged as a prompting call once its own CI is green. Until
+//                    the revert is recorded, its --dependent tickets get none of their merge path (#256,
+//                    revertHeld): the revert moves them to awaiting-ruling.
 //                    Upstreams (#198, prUpstreams): only a merged ticket is done upstream. A ticket with exactly
 //                    one unmerged upstream in this run (a bundle counts once) is stacked on it — stackParent, cut
 //                    from the upstream branch, its PR by gh stack submit — when freeze.json's gh-stack check passed
@@ -622,8 +624,8 @@ function mergedSha(c, id, t, target) {
 
 // ---- the registry -----------------------------------------------------------------------------------------------------
 
-function exec(id, step, argv, { stdout = null, cwd = null, okExit = [0], tickets = [], line = null, after = [], note = null, host = false } = {}) {
-  return { id, kind: 'exec', step, tickets, line, after, argv, stdout, cwd, okExit, command: commandLine(argv, stdout, cwd), ...(note ? { note } : {}), ...(host ? { host: true } : {}) };
+function exec(id, step, argv, { stdout = null, cwd = null, okExit = [0], tickets = [], line = null, after = [], note = null, host = false, meta = null } = {}) {
+  return { id, kind: 'exec', step, tickets, line, after, argv, stdout, cwd, okExit, command: commandLine(argv, stdout, cwd), ...(note ? { note } : {}), ...(host ? { host: true } : {}), ...(meta ? { meta } : {}) };
 }
 function judge(id, step, what, outcomes, reference, { tickets = [], line = null, after = [], kind = 'judge', meta = null, needs = null } = {}) {
   return { id, kind, step, tickets, line, after, do: what, outcomes, reference, ...(meta ? { meta } : {}), ...(needs ? { needs } : {}) };
@@ -2289,6 +2291,7 @@ function stepTicketPr(c) {
 function stepPrMerge(c) {
   prCloseIssues(c);
   const paused = prBaseRed(c); // #197: a red base pauses new push phases until the revert PR lands
+  const held = revertHeld(c); // #256: a revert's dependents walk none of their merge path until it is recorded
   const byLine = new Map();
   for (const [id, t] of Object.entries(c.state.tickets)) {
     if (!byLine.has(t.line)) byLine.set(t.line, []);
@@ -2298,7 +2301,8 @@ function stepPrMerge(c) {
     let busy = false;
     for (const [id, t] of tickets) {
       if (t.stage === 'queued' && t.stackParent === null) prQueuedReadable(c, id, t);
-      if (t.stage === 'integrating') prIntegrating(c, id, t);
+      if (held.has(id) && ['integrating', 'awaiting-ci', 'awaiting-merge'].includes(t.stage)) busy = true; // in flight, held
+      else if (t.stage === 'integrating') prIntegrating(c, id, t);
       else if (t.stage === 'awaiting-ci') prAwaitCi(c, id, t);
       else if (t.stage === 'awaiting-merge') prAwaitMerge(c, id, t);
       else continue;
@@ -2310,10 +2314,30 @@ function stepPrMerge(c) {
     // the stack — only while no agent is at work anywhere in its stack (gh stack stops at a dirty or busy worktree)
     const stackIdle = (id) => stackOf(c, id).every((k) => !(c.state.tickets[k].assignment?.deadline && c.state.tickets[k].assignment.agentId));
     const queued = tickets
-      .filter(([id, t]) => t.stage === 'queued' && (t.stackParent === null || (upstreamMerged(c, t) && stackIdle(id))) && t.pr !== null && t.branch)
+      .filter(([id, t]) => t.stage === 'queued' && !held.has(id) && (t.stackParent === null || (upstreamMerged(c, t) && stackIdle(id))) && t.pr !== null && t.branch)
       .sort((x, y) => ((x[1].history[lastEntry(x[1], 'queued')]?.at ?? '') < (y[1].history[lastEntry(y[1], 'queued')]?.at ?? '') ? -1 : 1));
     if (queued.length) prPushPhase(c, queued[0][0], queued[0][1]); // the push phase moves queued → integrating itself
   }
+}
+
+/**
+ * #256: the tickets whose merge path waits on a revert. While a base-red episode is open, a revert handed out and not
+ * recorded — open, or failed and not settled — holds the tickets baseRedRevert handed it as --dependent (kept on its
+ * issued entry): integrate.mjs revert moves them to awaiting-ruling, so a pr-sync, pr-ready, pr-ci, pr-send or
+ * pr-merged of theirs next to it would be refused once it ran, a failed judge for what is no failure (ruling 1: not
+ * handed out, rather than settled at record). Recorded, the revert has moved them already.
+ */
+function revertHeld(c) {
+  const held = new Set();
+  if (!c.book.baseRed) return held;
+  // this list's own revert (handed out now, on the books only once the list is) over the one issued before
+  const reverts = new Map([...Object.entries(c.book.issued), ...c.actions.map((a) => [a.id, a])].filter(([, x]) => x.step === 'revert'));
+  for (const [rid, x] of reverts) {
+    const s = c.status(rid);
+    if (s === 'done' || (s === 'failed' && c.done(`failed:${rid}`))) continue; // a retry opens it again: held again
+    for (const d of x.meta?.dependents ?? []) held.add(d);
+  }
+  return held;
 }
 
 /**
@@ -2491,7 +2515,7 @@ function baseRedRevert(c, red, [tid, t]) {
         c.cfg.root,
         ...dependents.flatMap((d) => ['--dependent', d]),
       ],
-      { stdout: out2, tickets: [tid], line: t.line },
+      { stdout: out2, tickets: [tid], line: t.line, meta: { dependents } }, // #256: revertHeld reads them back
     ),
   );
   if (revertId !== null) return true;
