@@ -287,7 +287,7 @@ merge commit 裡，取捨在自答清單；期間新開的 raw tickets 都有來
 - 中途事項走 `ASKING.md` 第 4 節的三條出路。`ask` 動作同樣：答不出來的標待裁決，只有人能做的進人工作業清單。
   獨立執行而沒有裁決點時，答不出來的事累積到下一個派票點前一次問完。
 - **代答裁定**（由 `have-it-all-done` 組合時）：實作或修正 agent 的回報有待裁決的項目，而它屬 `ASKING.md` 第 2 節
-  (a)(b)(d)、寫得出建議時，不 record `blocked`：照 `ASKING.md` 第 4 節寫裁定檔、改到驗收就先改 tracker，再以
+  (a)(b)(d)、寫得出建議時，不 record `blocked`：照 `ASKING.md` 第 4 節寫裁定檔、在該票留代答留言（第 3 節）、改到驗收就先改 tracker，再以
   `ruled --value <裁定檔>` 記下。tick 重存驗收快照，把票交回同一個 agent（它不在了就新派一個），票留在原階段，
   不算修正輪；快照變了的票，`ticket-pr` 下 pr-send 只給 `left-for-human`（`tick.mjs` 檔頭「An on-behalf
   ruling」），收尾的 `wrap-up` 把它列進 `meta.amended`，交棒時由使用者一鍵授權合併（[`FINISH.md`](FINISH.md)

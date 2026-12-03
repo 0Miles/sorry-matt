@@ -369,7 +369,7 @@ source and stays out of the frozen set; every follow-up is recorded `derived`, a
   matters are gathered and asked once, before the next dispatch point.
 - **On-behalf ruling** (when composed by `have-it-all-done`): when an implementation or fix agent's report has an item
   awaiting ruling that falls under `ASKING.md` section 2(a), (b) or (d) and a recommendation can be written, do not
-  record `blocked`: write the ruling file per `ASKING.md` section 4, amend the tracker first when it amends acceptance,
+  record `blocked`: write the ruling file per `ASKING.md` section 4, leave an on-behalf comment on the ticket (section 3), amend the tracker first when it amends acceptance,
   then record `ruled --value <ruling file>`. tick takes the acceptance snapshot again and hands the ticket back to the
   same agent (a new one when it is gone); the ticket keeps its stage, and it is not a fix round; under `ticket-pr` a
   ticket whose snapshot changed gets only `left-for-human` at pr-send (`tick.mjs` header, "An on-behalf ruling"),

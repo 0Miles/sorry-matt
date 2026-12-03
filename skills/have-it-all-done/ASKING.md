@@ -103,8 +103,7 @@ section 2 is answered on their behalf, not asked first. Record each one as a row
 | --- | --- | --- | --- | --- |
 
 Cost to reverse states which files have to change, what has to be re-run, and whether anything already delivered
-is affected; where a count exists, give the count. It is the ordering key for the ruling point and the review pass,
-not an adjective.
+is affected; where a count exists, give the count. It is the ordering key for the ruling point, not an adjective.
 
 Each self-answer is written once, in one of two layers: an implementation detail that affects one ticket only and
 is reversible inside that ticket's worktree goes in that ticket's status record (or, when made while expanding the
@@ -112,8 +111,26 @@ ticket before work starts, in its expansion block); only the self-answers whose 
 deliveries enter the run-level **self-answer log**. Decisions the user made in person during an earlier grilling
 are requirements, not self-answers, and are not listed.
 
+**On-behalf answers are not brought back as questions; they are explained on the ticket.** Whenever a row goes into
+the self-answer log or a ruling file is written (section 4), leave an **on-behalf comment** on the tracker at the same
+time, so the user can see it without being asked: the decision, the options and the one chosen, the reason, and the
+cost to reverse; for a ruling file, also the acceptance it amends (before and after) and the ruling file's path.
+Write it in the language the user uses in the conversation.
+
+- Where: on every ticket the row's decision or cost to reverse names; a row that names no ticket (run-level settings
+  such as the run profile or whether to bundle) goes on the spec's issue, or, with no spec, on the first ticket of this
+  run's chain. A self-answer made before any ticket exists (the kickoff agent's, before publishing) is posted once the
+  tickets are published.
+- Rows for the same ticket at the same moment go into one comment. A ticket-level self-answer already written on the
+  tracker in a status record or expansion block gets no extra comment.
+- On GitHub it is an issue comment; under Local Markdown, append a `## sorry-matt on-behalf` section to the ticket
+  file and commit it (on the ticket's branch when it has one).
+- Write the comment's location (the GitHub comment URL; under Local Markdown the file path and commit) into the row's
+  evidence location. The final report cites only that location.
+
 Done when: every non-class decision after the risk gate is recorded in one of the layers, with all five columns
-filled.
+filled; every row of the self-answer log and every ruling file has an on-behalf comment, and its evidence location
+points at it.
 
 ## 4. The ruling point and throttling
 
@@ -134,9 +151,17 @@ filled.
   - Filter the options in this order: none removes or loosens an acceptance criterion or a check; none rewrites
     existing evidence, frozen content or delivered work; within those two, the default of that section 2 class. An
     option that breaks either rule is not chosen; when none is left, no recommendation can be written: exit 2.
+  - **An acceptance criterion that needs the user's own review does not stop the ticket.** When a criterion asks the
+    user to review, confirm or sign off on something in person ("mark the next ticket ready only after the user has
+    reviewed the ruling points", say), it is not acceptance an agent can meet, and not a reason to park the ticket:
+    settle it on the recommended option, rewrite that criterion as "per ruling <ruling file>; the user authorizes the
+    merge", and dispatch the downstream tickets as usual. This amends acceptance (amend the tracker first, per the
+    point below), and the user's check moves to the handoff's "merge authorization for PRs with amended acceptance"
+    question, so nothing is loosened.
   - Write the ruling as a **ruling file** next to the ledger, `<run>/rulings/<ticket>-<n>.md`: the matter, the
     options and the one chosen, the reason, the cost to reverse, and the acceptance it amends (before and after).
-    Log it in the run-level self-answer log as well (section 3), its evidence location pointing at the ruling file.
+    Log it in the run-level self-answer log as well, and leave an on-behalf comment on the ticket (section 3), with
+    the evidence location naming both the ruling file and the comment.
   - When it amends acceptance, the host amends the acceptance on the tracker first, then hands the ticket back:
     on GitHub, edit those criteria in the issue body and leave a comment with the date and the ruling file; under
     Local Markdown, commit the amended ticket file on the ticket's branch. The host amends acceptance, never the agent
@@ -148,20 +173,16 @@ filled.
     ticket.
   A standalone `get-to-work` has no on-behalf ruling: per its section 3, what it cannot answer is collected and asked
   at once before the next dispatch point.
-- The final report runs one **review pass**: a single multi-select, "which of these self-answers do you want
-  flipped?", offering four, taken in order from the on-behalf rulings that amended acceptance, the other on-behalf
-  rulings, then the rest of the run-level log by cost to reverse descending; the complete log goes in the report
-  body.
+- On-behalf answers get **no review pass**: the user is not asked which of them to reverse. The user sees each one in
+  its on-behalf comment (section 3); the final report lists them one line each, with the comment's location. A user who
+  wants one changed says so, and that is a new instruction.
 - **Merge authorization for PRs with amended acceptance** (`ticket-pr`): when `get-to-work`'s closing `wrap-up` has
-  `meta.amended` (PRs left for a person because an on-behalf ruling amended their acceptance), the review pass's
-  **same ask** carries one more multi-select question: "These PRs had their acceptance amended (ruling files and
-  before/after below) — merge them now?", listing each PR's ruling file paths and its `removed` / `added` criteria
-  (before and after). The options are "Merge all", then each PR on its own; when they exceed the tool's option limit,
-  the rest are listed in the report body and the user names them in a text answer. It opens no ask of its own and is
-  no new interruption.
-  - A ruling flipped in the review pass of the same answer wins: the ticket it amended is not merged, even when this
-    question picked it (or "Merge all"), and goes back to pending: its PR stays left for a person, marked "ruling
-    flipped, pending" in the report body and on the human-work list.
+  `meta.amended` (PRs left for a person because an on-behalf ruling amended their acceptance), the handoff asks one
+  multi-select question: "These PRs had their acceptance amended (on-behalf comments and before/after below) — merge
+  them now?", listing each PR's on-behalf comment locations and its `removed` / `added` criteria (before and after).
+  The options are "Merge all", then each PR on its own; when they exceed the tool's option limit, the rest are listed in
+  the report body and the user names them in a text answer. It is the handoff's only question; without
+  `meta.amended` nothing is asked.
   - The host merges each authorized PR per `get-to-work`'s `FINISH.md`, "`integrate: ticket-pr`": the merge gate
     first (`check`: review, head, stack, CI and `merge-gate.mjs`, none skipped), and only once it passes
     `gh pr merge <PR> --match-head-commit <reviewed head>` (a prompting call, back to back at the end), then `record`.
@@ -203,9 +224,10 @@ filled.
 - Eyes-on acceptance (`have-it-all-done` step 5) is an acceptance procedure, not a ruling, and this section does not
   limit it.
 
-Done when: exactly one ruling point sits between the risk gate and the final review pass, with no questions after
-it; with `meta.amended`, the merge-authorization question was in the same ask as the review pass, every authorized PR
-was sent only after its merge gate passed, and no flipped ruling was merged; every mid-run item lands in the self-answer log, awaiting ruling, or the human-work list; every on-behalf ruling
+Done when: exactly one ruling point sits between the risk gate and the handoff, with no questions after it until the
+handoff; the handoff did not ask which on-behalf answers to reverse; with `meta.amended`, the handoff asked merge
+authorization exactly once and every authorized PR was sent only after its merge gate passed; no ticket stopped
+because its acceptance asked for the user's own review; every mid-run item lands in the self-answer log, awaiting ruling, or the human-work list; every on-behalf ruling
 has a ruling file and a row in the self-answer log, and one that amends acceptance amended the tracker first; a run
 with a relaxed flow
 wrote its profile before the ruling point (at the freeze when running standalone); `budget: spawns` and
