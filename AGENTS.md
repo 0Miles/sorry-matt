@@ -469,6 +469,10 @@ skill 之間也 reach 不到 —— 寫成「執行 <user-invoked skill>」的�
 | 測試超時、已跳過 | test timeout, skipped |
 | 未驗證（測試超時） | unverified (test timeout) |
 | 沒有驗證結果 | no verification result |
+| 代答留言 | on-behalf comment |
+| 代答一覽 | on-behalf list |
+| 自動續跑 | automatic continuation |
+| 放回(續跑的票) | come back |
 
 ## 外部語義來源
 

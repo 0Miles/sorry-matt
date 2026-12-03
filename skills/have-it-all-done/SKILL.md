@@ -14,8 +14,10 @@ answered on the user's behalf.
 ## 0. Autonomy
 
 Once the risk gate clears it (step 1), this run aims to reach the handoff, calling the user back only at step 2's
-ruling point and step 5's eyes-on acceptance; the next question after that is the review at the handoff. Seven
-rules hold throughout:
+ruling point and step 5's eyes-on acceptance. On-behalf answers are not brought back as questions; they are
+explained in a comment on the ticket (`ASKING.md` section 3). While any ticket can continue, continue it yourself
+(step 6) without asking whether to. The handoff asks one question, merge authorization, and only when there are PRs
+with amended acceptance. Seven rules hold throughout:
 
 - **Make reversible internal decisions yourself.** Local files, commits on local branches, worktrees, tests, and
   merges or deploys the permission settings let through: decide, record it per `ASKING.md` section 3, and continue.
@@ -47,7 +49,9 @@ rules hold throughout:
   (d) matter that comes up after the ruling point — something an implementation or fix agent reports as awaiting
   ruling, acceptance criteria that cannot be met or contradict each other, a design not yet settled — is settled by
   the host with an on-behalf ruling per `ASKING.md` section 4 whenever a recommendation can be written, and the ticket
-  keeps going: no question, no stop. Only when no recommendation can be written, the matter is (c), or what it needs
+  keeps going: no question, no stop. The same holds for an acceptance criterion that asks the user to review something
+  in person: rule on it per `ASKING.md` section 4 and rewrite that criterion; the ticket does not stop. Every on-behalf
+  answer gets an on-behalf comment on the ticket (`ASKING.md` section 3). Only when no recommendation can be written, the matter is (c), or what it needs
   is an action requiring authority or a catastrophic action does it take one of the three exits, awaiting ruling or
   the human-work list. A fix an in-scope ticket needs to pass its acceptance is that ticket's work: it goes back to
   the ticket's agent under the ruling, not into a new ticket for the next run.
@@ -58,7 +62,8 @@ handed, and every file it has to read comes as an absolute path. It cannot ask t
 may tell it to.
 
 Done when: between the risk gate and the handoff, only the ruling point and the eyes-on acceptance called the
-user back; every hard stop is on the human-work list; every prompting call ran after the other steps,
+user back; nobody was asked which on-behalf answers to reverse or whether to continue; every on-behalf answer has an
+on-behalf comment; every hard stop is on the human-work list; every prompting call ran after the other steps,
 consecutively; every in-scope needs-triage ticket has cleared its first expansion stage, or is marked awaiting
 ruling with the fact that could not be found; every section 2(a), (b) or (d) matter after the ruling point has an
 on-behalf ruling, or says why no recommendation could be written.
@@ -179,9 +184,12 @@ comes up meanwhile takes only the three exits in `ASKING.md` section 4; what an 
 as awaiting ruling becomes an on-behalf ruling per section 0, handed back to the same agent with tick's `ruled`
 (`get-to-work` section 3).
 
+Once `get-to-work` stops, do not hand off yet: first judge per step 6 whether any ticket can continue. If one can,
+continue; only when none can, go on to step 4.
+
 Done when: `get-to-work` has stopped; every supplied ticket appears in its reconciliation table with a
 delivered, stuck, or awaiting-ruling result and supporting evidence; no question was asked while it ran; every
-ticket awaiting ruling says why no recommendation could be written.
+ticket awaiting ruling says why no recommendation could be written; step 6's continuation check has run.
 
 ## 4. Hand off
 
@@ -192,14 +200,15 @@ It includes:
 - Task scope, selected grilling source, and all three risk-light results.
 - **Authorization outcomes** (ledger field 5): every action sent and whether it went through, with a permission
   rule snippet for each blocked one.
-- **The run-level self-answer log**, or an explicit `none`; ticket-level self-answers are cited by location. Each
-  on-behalf ruling is marked, and one that amended acceptance also names its ticket and where its ruling file is.
-  Then the **review pass** from `ASKING.md` section 4. Under `ticket-pr`, when `get-to-work`'s closing `wrap-up` has
-  `meta.amended` (PRs left for a person because an on-behalf ruling amended their acceptance), the same ask carries
-  the "merge authorization for PRs with amended acceptance" question (`ASKING.md` section 4): a flipped ruling wins;
-  every other authorized PR passes the merge gate and is merged per `../get-to-work/FINISH.md`, "`integrate:
-  ticket-pr`", with the outcome in ledger field 5; one not authorized, not answered, or failing the merge gate stays on
-  the human-work list.
+- **The on-behalf list**, covering every run segment (continuations included), one line per on-behalf answer: the
+  decision in one sentence and where its on-behalf comment is (`ASKING.md` section 3). The details live only in the
+  comment; the report does not restate them. Mark the ones that amended acceptance. With no on-behalf answers, say
+  `none` explicitly. Do not ask which on-behalf answers to reverse.
+  - Under `ticket-pr`, when `get-to-work`'s closing `wrap-up` has `meta.amended` (PRs left for a person because an
+    on-behalf ruling amended their acceptance), ask the "merge authorization for PRs with amended acceptance" question
+    once (`ASKING.md` section 4); it is the handoff's only question. Every authorized PR passes the merge gate and is
+    merged per `../get-to-work/FINISH.md`, "`integrate: ticket-pr`", with the outcome in ledger field 5; one not
+    authorized, not answered, or failing the merge gate stays on the human-work list.
 - **The human-work list:** every item carries steps someone can follow to completion. Where the steps are many or
   run through a third-party interface, call the Skill tool with `wizard` to generate an interactive wizard and
   point the list at it.
@@ -214,16 +223,18 @@ It includes:
   state): limits and usage; when the run stopped on a limit or the no-progress breaker, which one stopped it and
   where it is stuck.
 
-Once the report is out, if step 5 will not run, change the ledger's first line to `<!-- sorry-matt:run ended -->`.
+The report does not end by asking whether to continue: whatever could continue already did in step 6, and each
+remaining ticket says why it could not. Once the report is out, if step 5 will not run, change the ledger's first line
+to `<!-- sorry-matt:run ended -->`.
 
 Done when: all seven categories are present; the authorization outcomes match the actions actually sent, row by row;
 every line has a traceable deliverable and acceptance evidence that lets someone outside the run decide whether
 to merge a PR left for a person, an aggregate PR or a local integration branch; every human-work item has followable steps or a wizard; no
-section of the report duplicates text that is of record elsewhere; with `meta.amended`, the merge-authorization
-question was in the same ask as the review pass, and every authorized PR was either sent after passing its merge gate
-and recorded in ledger field 5, or stays on the human-work list with the checks it failed; when step 5 does not run,
-the ledger's first
-line is the ended marker.
+section of the report duplicates text that is of record elsewhere; every line of the on-behalf list has the location
+of its on-behalf comment; the handoff asked neither which on-behalf answers to reverse nor whether to continue; with
+`meta.amended`, merge authorization was asked exactly once, and every authorized PR was either sent after passing its
+merge gate and recorded in ledger field 5, or stays on the human-work list with the checks it failed; when step 5 does
+not run, the ledger's first line is the ended marker.
 
 ## 5. Eyes-on acceptance (conditional)
 
@@ -239,28 +250,41 @@ rules; no code changes here. After the last result is fed back, change the ledge
 Done when: every criterion that cannot be verified mechanically has the user's per-item response and a landing
 place, or is explicitly recorded as not applicable; the ledger's first line is the ended marker.
 
-## 6. "Continue" after the handoff
+## 6. Automatic continuation
 
-When the ledger's first line is already the ended marker and the user says "continue", or the like, about the same
-task, it carries on the original approval; it is not a new task: no new risk gate, no second ruling point, no
-question; the next question is still the review at the handoff. Take over the same ledger per `ASKING.md` section 7,
-change its first line back to `<!-- sorry-matt:run active -->`, then:
+Every time `get-to-work` stops, before the handoff, the host does this step itself and does not ask the user whether
+to continue: while any ticket can continue, continue. It carries on the original approval; it is not a new task: no
+new risk gate, no second ruling point, no question. When the ledger is already ended and the user says "continue", or
+the like, about the same task, do this step too: take over the same ledger per `ASKING.md` section 7 and change its
+first line back to `<!-- sorry-matt:run active -->`.
 
-1. Go through the tickets awaiting ruling in the reconciliation table. One whose reason allows a recommendation gets
-   an on-behalf ruling per section 0; one held by another line gets step 2's freeze trial again, and "go ahead"
-   answered on the user's behalf when the hold is still there; the tickets those block come back with them. One with
-   no recommendation, under (c), or needing an action that requires authority stays awaiting ruling. A ticket the
-   previous run filed along the way for one of these blocks has its work folded back into the ticket it blocks, per
-   section 0, not dispatched on its own.
-2. When tickets come back, go to step 3 again with them as the explicit argument: `get-to-work` opens a continuation
+1. First check whether continuing is possible at all: when the state of the run segment that just stopped has a
+   `stop` (it stopped on a limit or the no-progress breaker), or the spawn budget is used up, do not continue — only the
+   user can raise limits (`ASKING.md` section 4); the handoff report says which one stopped it, per step 4.
+2. Go through every undelivered ticket in the reconciliation table and judge whether it comes back:
+   - **Awaiting ruling**: one whose reason allows a recommendation (including acceptance that asks the user to review
+     in person, per section 0) gets an on-behalf ruling and an on-behalf comment, and comes back; one held by another
+     line gets step 2's freeze trial again, "go ahead" answered on the user's behalf when the hold is still there, and
+     comes back.
+   - **Stuck**: comes back, and the new run segment starts with fresh fix rounds and send-backs. The exception is no
+     progress: when this stuck's reason and its still-open findings are the same as at the same ticket's previous
+     stuck (every finding was already open then), it does not come back. A first stuck always counts as progress.
+   - The tickets blocked by a ticket that comes back come back with it (including ones stacked on it that passed
+     review and only wait to merge); one that only waits to merge is not dispatched again and merges after its
+     upstream.
+   - One with no recommendation, under (c), needing an action that requires authority, or stuck without progress does
+     not come back; record why. A ticket the previous run filed along the way for one of these blocks has its work
+     folded back into the ticket it blocks, per section 0, not dispatched on its own.
+3. When tickets come back, go to step 3 again with them as the explicit argument: `get-to-work` opens a continuation
    run (the run name with `-c<n>` appended, a new state file, ledger fields 4 and 8 listing the old and new state
    paths side by side), with each on-behalf ruling written where the ticket's spawn file can reach it: its status
    record, and its acceptance on the tracker when the ruling amends it. The branches and commits the previous run left
    are in the status record, and the implementation agent picks up from there instead of redoing them. Delivered
-   tickets are not dispatched again. When no ticket comes back, go straight to the handoff, with the report saying for
-   each remaining ticket why a recommendation still cannot be written.
-3. Then finish with steps 4 and 5; the review pass covers both runs' self-answers.
+   tickets are not dispatched again. When the continuation run stops, come back to this step and judge again.
+4. Only when no ticket comes back, hand off with steps 4 and 5; the report's on-behalf list covers every run segment
+   and says, for each remaining ticket, why it could not come back.
 
-Done when: no question was asked between "continue" and the handoff; every ticket that was awaiting ruling is either
-back in the continuation run or says why a recommendation still cannot be written; ledger fields 4 and 8 list every
-run's state path.
+Done when: no question was asked between `get-to-work` stopping and the handoff, including whether to continue; no
+ticket that could come back is left at the handoff; every undelivered ticket says why it could not come back; no stuck
+ticket came back with the same reason and findings as its previous stuck; ledger fields 4 and 8 list every run
+segment's state path.
