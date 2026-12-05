@@ -266,7 +266,7 @@ test("#139 × #142 × #143: a light ticket's minimal review takes no counts and 
   assert.ok(collect, "#2's review host is collected");
   assert.equal(collect.meta.tier, 'standard');
   assert.deepEqual(h.state().tickets['#2'].reviews.map((r) => [r.kind, r.tier, r.observations, r.preExisting]), [['full', 'standard', 1, 0]]);
-  assert.deepEqual(distinct(h.log).filter((a) => a.step === 'observations').map((a) => a.id), ['observations:#2:1']);
+  assert.deepEqual(h.log.find((a) => a.step === 'wrap-up').meta.observations.map((x) => [x.ticket, x.observations]), [['#2', 1]]);
 });
 
 // AGENTS.md: a subagent is given the files it reads by absolute path. The host may hand tick a relative state path;
@@ -377,48 +377,40 @@ function unresolvedSync(h, value = null) {
   return seen;
 }
 
-test("#251: a base sync recorded unresolved keeps the line's observation ticket: unsynced comes first, then observations-final on that ticket", (t) => {
+test('#251: a base sync recorded unresolved: unsynced is the step\'s baseSha, and the unsynced step comes before the wrap-up', (t) => {
   const h = world(t);
   h.policy.review = (a) => (a.tickets[0] === '#1' ? { outcome: 'pass', observations: 1, preExisting: 0 } : 'pass');
   const seen = unresolvedSync(h);
   assert.equal(h.untilDone().then, 'done');
   assert.deepEqual(seen.map((x) => x.action.id), [`sync-agent:${LINE}`]);
-  assert.equal(seen[0].before.observationsIssue, '#90', 'the line had its observation ticket before the record');
   const baseSha = git(h.repo, 'rev-parse', 'origin/main');
   assert.equal(seen[0].action.meta.baseSha, baseSha);
   // without --value, unsynced is the step's baseSha; the line's other fields stay as they were
   assert.deepEqual(h.state().tick.flags[`line:${LINE}`], { ...seen[0].before, unsynced: baseSha });
   const ids = h.log.map((a) => a.id);
   const unsynced = ids.indexOf(`unsynced:${LINE}`);
-  const final = ids.indexOf(`observations-final:${LINE}`);
   assert.ok(unsynced >= 0, 'the unsynced step comes');
-  assert.ok(final > unsynced, 'observations-final comes after it');
-  assert.match(h.log[final].do, /^#90 holds the observations and pre-existing of line r1\/line-1\./);
+  assert.ok(ids.indexOf('wrap-up') > unsynced, 'the wrap-up comes after it');
+  // #261: the observations are listed at the wrap-up, not filed
+  assert.deepEqual(h.log.find((a) => a.id === 'wrap-up').meta.observations.map((x) => x.ticket), ['#1']);
 });
 
-test("#251: a base sync recorded unresolved with --value keeps the line's observation ticket and its follow-up decision; unsynced is the value", (t) => {
-  const h = world(t, { profile: { observations: 'follow-up' } });
-  h.policy.review = (a) => (a.tickets[0] === '#1' ? { outcome: 'pass', observations: 1, preExisting: 0 } : 'pass');
-  h.policy['follow-up'] = () => ({ outcome: 'skipped', value: 'each item is already resolved on the line' });
+test('#251: a base sync recorded unresolved with --value: unsynced is the value', (t) => {
+  const h = world(t);
   const value = git(h.repo, 'rev-parse', 'main'); // the first commit: a SHA other than the step's baseSha
   const seen = unresolvedSync(h, value);
   assert.equal(h.untilDone().then, 'done');
   assert.deepEqual(seen.map((x) => x.action.id), [`sync-agent:${LINE}`]);
-  const { before } = seen[0];
-  assert.equal(before.observationsIssue, '#90');
-  assert.deepEqual([before.followUp.ticket, before.followUp.added], ['#90', false], 'the follow-up was decided before the base sync');
   assert.notEqual(seen[0].action.meta.baseSha, value);
-  assert.deepEqual(h.state().tick.flags[`line:${LINE}`], { ...before, unsynced: value });
-  const ids = h.log.map((a) => a.id);
-  assert.ok(ids.indexOf(`observations-final:${LINE}`) > ids.indexOf(`unsynced:${LINE}`));
+  assert.deepEqual(h.state().tick.flags[`line:${LINE}`], { ...seen[0].before, unsynced: value });
 });
 
-test('#251: merge-check recorded unresolved takes the same branch: the line flag keeps its observation ticket and follow-up', (t) => {
+test('#251: merge-check recorded unresolved takes the same branch: the line flag keeps its other fields', (t) => {
   const h = world(t);
   // A merge-check judge offers retry, stuck and awaiting-ruling; record handles merge-check and sync-base in one
   // branch, so the judges here are seeded into the state with unresolved among their outcomes and a baseSha.
   const s = h.state();
-  const kept = { observationsIssue: '#90', followUp: { ticket: '#90', added: false, reason: 'each item is already resolved on the line', at: '2026-05-01T10:00:00Z' } };
+  const kept = { other: 'a field another step keeps on the line' };
   const baseSha = git(h.repo, 'rev-parse', 'main');
   const other = 'f'.repeat(40);
   s.tick.flags[`line:${LINE}`] = structuredClone(kept);

@@ -147,32 +147,30 @@ branch, found with `gh repo view --json defaultBranchRef --jq .defaultBranchRef.
 - The aggregate PR left for a human, and the base is not the default branch: the human-work list gives the commands to
   close the tickets after the merge.
 
-**A line's observation ticket** (#205): a line's review observations and pre-existing items all live in one raw
-ticket. At the finish tick hands out an `observations-final` judge: read the code at each item's location on the line's
-final tip, mark the item in that ticket "still present" or "resolved by <ticket> (<SHA>)", add no new item, and record
-`checked`. The wrap-up judge waits for it.
+**Observations** (#261, under either integration mode): the review's `observations` and `pre-existing` items stay in
+the review block of each ticket's status record, their source of truth; this run files no ticket for them and does not
+go on to fix them. When the `wrap-up` has `meta.observations`, the final output has an "Observations" section: one line
+per ticket — the ticket, its observation and pre-existing counts, how many reviews brought them, and its status record
+(`record`). Then attach the **evaluation prompt** below, with `<list>` replaced by those lines. It is a suggestion for
+the user: the finish ends as usual, without waiting for an answer, and never runs it itself.
 
-**Follow-up tickets** (#244, profile `observations: follow-up`): the wrap-up comes once every line's observation
-ticket has been decided, every follow-up's `follow-up-close` is recorded, and the open issues at the run's end are
-counted.
+```text
+Evaluate every item in the `observations` and `pre-existing` parts of the review blocks in the status records of the
+tickets below, and decide which ones deserve a ticket.
+<list>
 
-- **`follow-up-close`**: comment the result on the observation ticket (`ticket-pr`: the PR link and merge commit;
-  otherwise the merge commit on the line), item by item fixed or not, each item not fixed with its reason. All fixed:
-  record `closed` — under `ticket-pr` the PR's `Closes` line closed it when the PR merged into the default branch,
-  else `gh issue close`; under `aggregate-pr` it is closed with the aggregate PR like every completed ticket ("Closing
-  tickets" below); in Local Markdown set its `Status` by the tracker's convention, committed to the line. Any left:
-  record `kept-open` and keep it open (reopen it when a merge closed it); its section of the aggregate PR body gets no
-  `Closes` line. A follow-up that was not merged (stuck, awaiting a ruling, left for a person to merge) has only
-  `kept-open`.
-- **Open issues**: counted at the start (before the first dispatch point) and before the wrap-up — on GitHub tick runs
-  `gh issue list --state open`; in Local Markdown tick hands out a judge to count the ticket files whose status is not
-  done or closed, recorded `counted --value <n>`.
-- **Reconciliation table**: the frozen tickets and the follow-ups **apart**. The frozen tickets as the table under
-  "Final output" below has them (under `ticket-pr`, `meta.tickets` holds the frozen tickets only); the follow-ups from
-  the wrap-up's `meta.followUps.added` (ticket, line, the observation ticket it came from, end state, merge SHA, PR, the
-  `follow-up-close` outcome), and each observation ticket that did not become one from `meta.followUps.notAdded`, with
-  its reason. Then the open issues at the run's start and end (`meta.openIssues`'s `start` and `end`; null is a count
-  that could not be read: say so).
+1. Read the code each item points to on the current default branch and confirm it is still there; mark the ones that
+   are gone "resolved".
+2. File a ticket only for an item that is still there and falls in one of three classes: wrong behavior a user can see,
+   data loss or leakage, or a security problem.
+3. Merge an item that shows up in several tickets or reviews into one; a problem that predates the change
+   (pre-existing) counts once for the same thing.
+4. List items about the process records themselves (status record format, screenshots, evidence paths) separately for
+   me: they belong to the tool that produced the records.
+5. List test gaps, architecture and tech debt, docs and copy in the report, for whenever that area is next changed.
+6. Before filing, show me the tickets you would file: for each, a one-sentence scope, its source (the ticket and
+   review round) and why.
+```
 
 **Final output**: each line's aggregate PR or integration branch, the synced base SHA (or that it is unsynced), the full
 verification's SHA and source, the **reconciliation table** covering every initial ticket (`state.mjs show`, with each
@@ -181,7 +179,9 @@ lead's end state, merge SHA and status record, and says which bundle it is in), 
 `usage`, with `stop` after a stop) with the **spawn breakdown**, the authorization outcomes (ledger field 5), the
 **lines that skipped the simplify pass** (the `wrap-up`'s `meta.simplifySkipped`, each with its reason; left out when
 there are none), the **unverified (test timeout) tests** (the `wrap-up`'s `meta.untested`: per ticket, the test
-commands whose latest run timed out and has no result; left out when there are none), and the list of raw tickets
+commands whose latest run timed out and has no result; left out when there are none), the **observations** (the
+`wrap-up`'s `meta.observations`, with the evaluation prompt as "Observations" above has it; left out when there are
+none), and the list of raw tickets
 filed during the run, asking the user to run `/triage`. The spawn breakdown is `byType` and
 `byTicket` of `scripts/spawns.mjs <ledger directory>/<run>.counters.json`, attached as they are; with no counters file,
 or a non-zero exit, say this run has no spawn breakdown and why, never an estimate. Then write each ticket of the run as
@@ -200,7 +200,7 @@ guide written from the `review-guide.mjs` output, with the size note first when 
 names its conflicted files and the base SHA tried and is left for a human to merge; every line has exactly one
 deliverable for a human to merge, or its merge was sent per the `merge-gate.mjs` decision and reported; the delivered
 tickets of every merged aggregate PR are closed, and where the keyword does not apply the human-work list has the
-closing commands; under `observations: follow-up` the reconciliation table lists the frozen tickets and the follow-ups
-apart, with the open issues at the run's start and end; `retro.mjs record` has run, and on a non-zero exit the closing summary says why; the output lists the reconciliation table, the authorization outcomes and the metrics (with the spawn
+closing commands; with `meta.observations` the final output lists each ticket with observations and its status record,
+with the evaluation prompt, and no ticket was filed for them; `retro.mjs record` has run, and on a non-zero exit the closing summary says why; the output lists the reconciliation table, the authorization outcomes and the metrics (with the spawn
 breakdown or why there is none), and the lines that skipped the simplify pass, with their reasons in the self-answer
 log; standalone, the ledger's first line is the ended marker.

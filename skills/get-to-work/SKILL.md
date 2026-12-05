@@ -80,10 +80,7 @@ in field 10. The run's machine state, `<run>.state.json` next to the ledger, is 
      opened and stacked as usual, but every merge is left for a human, and no merge command is sent.
 6. `state.mjs init --run <run> --tracker github|local` (`integrate`'s default follows it: `ticket-pr` on GitHub,
    `aggregate-pr` under Local Markdown); if this run relaxes the flow, write it once here with `state.mjs profile` (`ASKING.md` section 4;
-   when composed, the one written at the ruling point stands). **Where observations go** (#244, the profile's
-   `observations`): when the user names it, write that; standalone, when the user's instruction is plainly to clear the
-   open issues, put "fix the review observations within this run (`follow-up`) or only file them as before (`file`)"
-   into the freeze's one ask, recommending `follow-up`; otherwise keep the default `file`. `state.mjs add` each line's tickets,
+   when composed, the one written at the ruling point stands). `state.mjs add` each line's tickets,
    `state.mjs line --lines` for the joined lines, `state.mjs bundle <state> <lead> <the other tickets>...` for each of
    `freeze.mjs`'s `bundles`, then `scripts/integrate.mjs line-init` for each line.
 7. When `docs/agents/commands.md` does not exist, generate it by the generation rules of `ASKING.md` section 0 and
@@ -93,10 +90,7 @@ in field 10. The run's machine state, `<run>.state.json` next to the ledger, is 
 9. `tick.mjs setup`, then `state.mjs check <state> freeze --base <base>`; on exit 4, put right every item it lists
    and rerun. Section 1 starts once it passes.
 
-**Hard rail**: the frozen initial set never grows; tickets found or filed during the run are background only. The one
-exception is a **follow-up ticket** under profile `observations: follow-up` (section 2, "Filing along the way"): tick
-adds it to the run with `state.mjs add --derived observations`, it is recorded as derived from observations and
-reconciled apart from the frozen tickets; the frozen set itself does not change.
+**Hard rail**: the frozen initial set never grows; tickets found or filed during the run are background only.
 
 Done when: the tracker mode is chosen and verified; every initial ticket has its publication source, tracker-native
 identifier and blocker map; every excluded ticket has its holder and release condition; every group of
@@ -278,14 +272,12 @@ each one).
   counts are refused with 2 there): it is in flight, tick scans its deadline and schedules the fallback wake-up all the
   same, and when its completion notice arrives you pass it to tick with `--reported`, and a `collect` records the
   verdict, again with `--observations <n> --pre-existing <n>` (refused with 2 when one is missing).
-- **Act on the report**: `findings` go to the batched fix. When `observations` or `pre-existing` is not 0, tick hands
-  you an `observations` judge: read only those two parts of the review block, file one raw ticket for the line
-  ("Filing along the way") and record it with `--value <issue id>`. When a later review on the same line (another
-  ticket's, a recheck, a retry) brings more, the judge tick hands out names that raw ticket: the new items go into it,
-  not into another, and recording a different id is refused (3). An item at the same location or about the same
-  problem is not written again: its sources gain the ticket. One such judge at a time per line. The judge does not
-  hold the ticket up: the review's verdict goes on as usual. The spawn file's reviewer is `primary`; `prove-it` adds the specialist reviewer itself by review tier
-  (`architecture` at `full`).
+- **Act on the report**: `findings` go to the batched fix. `observations` and `pre-existing` are recorded as counts
+  only: the items stay in the review block of the status record, their source of truth (#261). You read neither part
+  and file no ticket for them; the finish's `wrap-up` lists each ticket with observations, its counts and its status
+  record in `meta.observations`, and the handoff leaves the decision to the user ([`FINISH.md`](FINISH.md),
+  "Observations"). The spawn file's reviewer is `primary`; `prove-it` adds the specialist reviewer itself by review
+  tier (`architecture` at `full`).
 
 ### Batched fix
 
@@ -313,11 +305,9 @@ criterion, with the line on one side and the base on the other.
 
 ### Filing along the way
 
-Out-of-scope bugs, prefactors, tech debt, flaky reds whose root cause lies out of scope, and the review's `observations`
-and `pre-existing` (when tick's `observations` judge hands them out: one ticket per line, each item with its location,
-one sentence, evidence path and source ticket; what later reviews on the line bring goes into the same one, duplicates
-merged into one item; at the finish tick hands out an `observations-final` judge to mark each item, against the line's
-final tip, "still present" or "resolved by <ticket> (<SHA>)") get a raw ticket only, linked back to the source:
+Out-of-scope bugs, prefactors and tech debt found while implementing or fixing, and flaky reds whose root cause lies
+out of scope, get a raw ticket only, linked back to the source. The review's `observations` and `pre-existing` are not
+among them: they stay in the status record, with no ticket ("Act on the report").
 
 - **GitHub**: `gh issue create`, without `ready-for-agent`; the body polished per `ASKING.md` section 6.
 - **Local Markdown**: the next unused number by the tracker's convention, `Status` set to `needs-triage`, committed to
@@ -325,42 +315,15 @@ final tip, "still present" or "resolved by <ticket> (<SHA>)") get a raw ticket o
 
 These tickets stay outside the initial set and the frontier.
 
-**Follow-up tickets** (#244, profile `observations: follow-up`; under the default `file` none of this happens): once
-every frozen ticket of a line is at an end state, merged, and its observations are filed in the line's observation
-ticket, tick decides once what becomes of that ticket (its header, "Follow-ups"):
-
-- **It becomes a follow-up**: tick hands out a `follow-up` judge; do the **first stage of the expansion** on that ticket
-  (the first stage of `have-it-all-done` section 0's two-stage expansion: a one-sentence scope, blocker edges,
-  ready-for-agent by the tracker's convention; no acceptance criteria — the expansion agent writes them at dispatch) and
-  record `added`. tick adds it to the run, and from then on it goes as any ticket does: acceptance snapshot (expanded
-  when it has no criteria), predicted files, the frontier, implementation, review and integration. When every item in it
-  is already resolved on the line and nothing is left to fix, record `skipped --value <why>`: it stays a raw ticket.
-- **It does not** (tick decides this itself, with no judge, and carries the reason to the wrap-up): the run has stopped;
-  no ticket of the line was merged, or one is left for a person to merge (a follow-up would build on code the base
-  does not have yet); the follow-ups are at their cap (the ledger's `budget: follow-ups`, default 5, for the whole
-  run); or `budget: spawns` or `budget: rounds` has no room left for one ticket's share (`ASKING.md` section 4's 20
-  spawns and 3 dispatch points per ticket). That observation ticket stays a raw ticket and gets its
-  `observations-final` at the finish as ever.
-- **One level only**: a follow-up's own review observations are filed by the `observations` judge as ever, but into a
-  separate raw ticket for the line's follow-ups, which never derives a follow-up; it too gets its
-  `observations-final` at the finish.
-- **When a follow-up reaches an end state**, tick hands out a `follow-up-close` judge: comment the result (the fixing
-  PR or merge commit) on that observation ticket, item by item fixed or not; all fixed, close it (`closed`); any
-  left, mark each with its reason and keep it open (`kept-open`). A follow-up that was not merged has only
-  `kept-open`. How it is closed under each integration mode is in [`FINISH.md`](FINISH.md), "Follow-up tickets".
-
 ### References read when reached
 
 When a `judge`'s `reference` points to one of these, read it in full and follow it: red-light handling
 [`RED-LIGHT.md`](RED-LIGHT.md), timeouts [`TIMEOUTS.md`](TIMEOUTS.md), send-back and stuck [`SEND-BACK.md`](SEND-BACK.md),
 the finish [`FINISH.md`](FINISH.md).
 
-Done when: every fix got the `findings` by location, verbatim; every line with observations or pre-existing items
-has exactly one raw ticket, checked item by item against the final tip at the finish (under `observations: follow-up`
-the one that became a follow-up is closed out by `follow-up-close` instead, and the follow-ups' own observations have
-one more); every conflict resolution lives only in its merge commit, its trade-offs logged; every raw ticket links its
-source and stays out of the frozen set; every follow-up is recorded `derived`, and every one at an end state has its
-`follow-up-close` outcome.
+Done when: every fix got the `findings` by location, verbatim; no ticket was filed for a review's observations or
+pre-existing items; every conflict resolution lives only in its merge commit, its trade-offs logged; every raw ticket
+links its source and stays out of the frozen set.
 
 ## 3. Rulings and stopping
 

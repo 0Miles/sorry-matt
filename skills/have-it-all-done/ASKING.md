@@ -195,12 +195,7 @@ points at it.
   `scripts/state.mjs profile`; it cannot change afterwards. Its fields, defaults and the guards each one relaxes are in
   that script's header. The default is the strict flow and is not asked about; write a profile only when the user asks
   for a relaxed flow or a project exception rules a field out, and log the reason in the self-answer log. A profile
-  cannot relax section 5's authority rules or catastrophic actions, nor the limits of the next point. **Where
-  observations go** (`observations`, #244) is the exception: when the user's instruction is plainly to clear the open
-  issues ("resolve all open issues", say), the ruling point lists one question — "fix the review observations and
-  pre-existing items within this run as follow-up tickets (`follow-up`), or only file raw tickets as before (`file`)" —
-  recommending `follow-up`, and saying that follow-ups are bound by `budget: follow-ups` and by spawns and rounds,
-  one level deep only; when the user names it, write that and ask nothing. Otherwise keep the default `file`.
+  cannot relax section 5's authority rules or catastrophic actions, nor the limits of the next point.
 - Only the user changes the run-level limits and the stage time limits (section 7, field 9). `budget: spawns` and
   `budget: rounds` scale with the ticket count:
   - `spawns` = max(`20 × tickets + 50`, spawns used + `20 × tickets`). A ticket typically takes about 12 spawns —
@@ -362,8 +357,7 @@ plugin's hooks read only the first line (a BOM aside). Ten fields:
      `timeout-verify` or `timeout-test` line counts them as 30 and 10, and the ledger check does not turn red for
      their absence. One more line may be left out: `budget: wake-check 20`, the most minutes the fallback
      wake-up waits (20 without it), so an agent whose turn ended without its report is looked at before its stage time
-     limit. And one more: `budget: follow-ups 5` (#244), the most follow-up tickets a run under profile
-     `observations: follow-up` adds (5 without it).
+     limit.
    - **Usage and the stop reason** are the state's `usage` and `stop`; the implementation and fix agents' time is in
      `usage.agentTime`, work time and test time apart. The spawn count comes from
      `<run>.counters.json`, which the hook writes; read it, never write it. When you ask the user something, add the

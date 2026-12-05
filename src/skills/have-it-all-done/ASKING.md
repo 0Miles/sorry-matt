@@ -148,10 +148,7 @@ grilling 中親自做出的決策屬於需求依據，不列入。
   展開、整併方式、讀不讀 CI、精簡 —— 在裁決點定案（獨立執行的 `get-to-work` 在凍結時），以 `get-to-work` 的
   `scripts/state.mjs profile` 寫一次，之後不能改；欄位、預設與它放寬的守門寫在該腳本檔頭。預設是嚴格流程，不列題；
   使用者要求放寬，或專案例外指出某一項不適用時才寫，理由記進自答清單。profile 放寬不了第 5 節的授權規則與災難級操作，
-  也放寬不了下一點的上限。**觀察的去處**（`observations`，#244）是例外：使用者的指令明確以清空 open issues 為目標
-  （例如「解決所有 open issues」）時，裁決點列一題「審查的觀察與 pre-existing 在本 run 接著修成後續票（`follow-up`），
-  或照舊只開 raw ticket（`file`）」，建議 `follow-up`，寫明後續票受 `budget: follow-ups` 與 spawns／rounds 約束、只往下
-  一層；使用者直接指定時照寫，不列題。其餘維持預設 `file`。
+  也放寬不了下一點的上限。
 - run 層上限與階段時限（第 7 節第 9 欄）只有使用者能調整。`budget: spawns` 與 `budget: rounds` 依票數計：
   - `spawns` = max(`20 × 票數 + 50`, 已用 spawn 數 + `20 × 票數`)。每張票典型約 12 個 spawn —— 展開、實作、
     初審與複驗各一個審查主持 agent、`prove-it` 標準級的兩個 finder、至多三個 verifier 與一輪修正的 Fix Verifier、
@@ -277,8 +274,7 @@ hook 沒擋下的同類操作也一樣不做。subagent 把它寫進回報交給
      由 `get-to-work` 的 `run-test.mjs` 執行：超過就殺掉整棵程序樹，在票的接續紀錄記一筆「測試超時、已跳過」後
      繼續；不是紅燈，也不算 agent 逾時）。建立 ledger 時一併寫入；接手沒有 `timeout-verify` 或 `timeout-test`
      這行的 ledger 時照預設 30、10 算，ledger 檢查不因缺它們轉紅。另有一行可省略的 `budget: wake-check 20`：fallback 喚醒最多等幾分鐘（沒寫就是 20），讓回合結束卻沒交回報的
-     agent 不必等到它的階段時限才被看到。還有一行可省略的 `budget: follow-ups 5`（#244）：profile `observations:
-     follow-up` 的 run 至多加幾張後續票（沒寫就是 5）。
+     agent 不必等到它的階段時限才被看到。
    - **用量與停止原因**在 state 的 `usage` 與 `stop`；實作與修正 agent 的用時在 `usage.agentTime`，工作時間與測試時間
      分開記。spawn 數取自 hook 寫的 `<run>.counters.json`，只讀不寫。
      向使用者提問時，從送出到收到回答的秒數以 `state.mjs usage --wait` 加進等人時間。token 數除非執行環境自己

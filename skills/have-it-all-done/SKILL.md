@@ -214,20 +214,25 @@ It includes:
   point the list at it.
 - The delivery (GitHub: each ticket's PR and its merge state, or each line's aggregate PR under `aggregate-pr`;
   Local Markdown: each line's integration branch and tip SHA) and the **reconciliation table**, with each ticket's
-  send-back count and where its send-back records are. Under profile `observations: follow-up` the table lists the
-  frozen tickets and the follow-ups apart (the wrap-up's `meta.followUps`, with each observation ticket that did not
-  become a follow-up and why), and gives the open issues at the run's start and end (`meta.openIssues`).
+  send-back count and where its send-back records are.
 - Raw tickets created through filing along the way, a recommendation that the user run `/triage`, and every
   awaiting-ruling item.
 - **This run's metrics and budget** (the limits in the ledger's ninth field, `usage` and `stop` in `get-to-work`'s
   state): limits and usage; when the run stopped on a limit or the no-progress breaker, which one stopped it and
   where it is stuck.
+- **Observations**, last in the report: when any run segment's `wrap-up` has `meta.observations`, one list across
+  them — one line per ticket with its observation and pre-existing counts and its status record — followed by the
+  evaluation prompt of `../get-to-work/FINISH.md`, "Observations", with `<list>` replaced by that list. It is a
+  suggestion for the user, not a question: when they want the cleanup, they can hand the prompt to an agent to decide
+  what deserves a ticket. This run files no ticket for observations and never continues because of them. Left out
+  when no segment has any.
 
 The report does not end by asking whether to continue: whatever could continue already did in step 6, and each
 remaining ticket says why it could not. Once the report is out, if step 5 will not run, change the ledger's first line
 to `<!-- sorry-matt:run ended -->`.
 
-Done when: all seven categories are present; the authorization outcomes match the actions actually sent, row by row;
+Done when: all seven categories are present, and with observations the list and the evaluation prompt too, with no
+question asked about them; the authorization outcomes match the actions actually sent, row by row;
 every line has a traceable deliverable and acceptance evidence that lets someone outside the run decide whether
 to merge a PR left for a person, an aggregate PR or a local integration branch; every human-work item has followable steps or a wizard; no
 section of the report duplicates text that is of record elsewhere; every line of the on-behalf list has the location

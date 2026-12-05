@@ -443,7 +443,6 @@ skill 之間也 reach 不到 —— 寫成「執行 <user-invoked skill>」的�
 | 成員票 | member |
 | 兄弟票範圍 | sibling scope |
 | 由他票涵蓋 | covered by another ticket |
-| 線的觀察票 | a line's observation ticket |
 | 等上游合併 | waiting upstream |
 | 等 CI | awaiting CI |
 | 等合併 | awaiting merge |
@@ -458,11 +457,7 @@ skill 之間也 reach 不到 —— 寫成「執行 <user-invoked skill>」的�
 | 凍結試算 | freeze trial |
 | 照做/等（凍結試算的選項） | go ahead / wait |
 | 續跑 run | continuation run |
-| 後續票 | follow-up ticket |
-| 由觀察衍生 | derived from observations |
-| 觀察的去處（profile `observations`） | where observations go |
-| 後續票上限 | follow-up cap |
-| 一階展開 | first stage of the expansion |
+| 評估提示詞 | evaluation prompt |
 | 測試時限 | test time limit |
 | 測試執行(指令) | test runner |
 | 測試紀錄 | test record |
