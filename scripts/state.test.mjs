@@ -243,11 +243,11 @@ test('review and merge are recorded only in their stages', (t) => {
 test('the profile is written once; a rewrite, an unknown field and a bad value are refused', (t) => {
   const r = run(t);
   assert.deepEqual(r.ok('resume').profile, {
-    review: 'full', fixRounds: 2, recheck: true, onUnfixed: 'stuck', expand: 'agent', integrate: 'aggregate-pr', ci: 'read', simplify: true, observations: 'file',
+    review: 'full', fixRounds: 2, recheck: true, onUnfixed: 'stuck', expand: 'agent', integrate: 'aggregate-pr', ci: 'read', simplify: true,
   });
   const out = r.ok('profile', '--review', 'minimal', '--fixRounds', '1', '--recheck', 'false');
   assert.deepEqual(out.profile, {
-    review: 'minimal', fixRounds: 1, recheck: false, onUnfixed: 'stuck', expand: 'agent', integrate: 'aggregate-pr', ci: 'read', simplify: true, observations: 'file',
+    review: 'minimal', fixRounds: 1, recheck: false, onUnfixed: 'stuck', expand: 'agent', integrate: 'aggregate-pr', ci: 'read', simplify: true,
   });
   r.refused(/written once already/, 'profile', '--review', 'full');
   r.refused(/written once already/, 'profile');
@@ -256,25 +256,23 @@ test('the profile is written once; a rewrite, an unknown field and a bad value a
   assert.equal(r.ok('resume').profileWritten, true);
 });
 
-test('#244: a follow-up ticket is added with --derived observations only under profile observations: follow-up', (t) => {
+test('#261: observations is a retired profile field — an older file holding it, and a ticket\'s derived, still load; no command writes them', (t) => {
   const r = run(t);
   r.ok('add', '#1', '--line', LINE);
-  r.refused(/--derived observations adds a follow-up ticket, which needs profile observations: follow-up; this run's is file/, 'add', '#90', '--line', LINE, '--derived', 'observations');
-  assert.equal(r.cmd('profile', '--observations', 'later').code, 2);
-  assert.deepEqual(r.ok('profile', '--observations', 'follow-up').profile.observations, 'follow-up');
-  assert.equal(r.cmd('add', '#90', '--line', LINE, '--derived', 'review').code, 2);
-  r.ok('add', '#90', '--line', LINE, '--derived', 'observations');
-  const st = r.state();
-  assert.equal(st.tickets['#90'].derived, 'observations');
-  assert.equal(st.tickets['#90'].stage, 'candidate');
-  assert.equal('derived' in st.tickets['#1'], false, 'a frozen ticket has no derived field');
-  // resume names it, apart from the frozen tickets
-  assert.deepEqual(r.ok('resume').open.map((x) => [x.id, x.derived ?? null]), [['#1', null], ['#90', 'observations']]);
-  // a state file holding another value is not a state file
-  const bad = r.state();
-  bad.tickets['#90'].derived = 'review';
-  writeFileSync(r.path, JSON.stringify(bad));
-  assert.equal(r.cmd('show').code, 1);
+  assert.equal(r.cmd('profile', '--observations', 'follow-up').code, 2, 'no longer a profile flag');
+  assert.equal(r.cmd('add', '#90', '--line', LINE, '--derived', 'observations').code, 2, 'no longer an add flag');
+  // a state written between #244 and #261
+  const old = r.state();
+  old.profile = { review: 'full', fixRounds: 2, recheck: true, onUnfixed: 'stuck', expand: 'agent', integrate: 'aggregate-pr', ci: 'read', simplify: true, observations: 'follow-up' };
+  old.tickets['#1'].derived = 'observations';
+  writeFileSync(r.path, JSON.stringify(old));
+  assert.equal(r.cmd('show').code, 0, 'still a state file');
+  const resume = r.ok('resume');
+  assert.equal('observations' in resume.profile, false, 'the effective profile leaves it out');
+  assert.deepEqual(Object.keys(resume.open[0]).includes('derived'), false);
+  // a write keeps what it does not know, as for any older field
+  r.ok('add', '#2', '--line', LINE);
+  assert.equal(r.state().profile.observations, 'follow-up');
 });
 
 test('a first profile write is refused once a ticket has moved under the defaults', (t) => {

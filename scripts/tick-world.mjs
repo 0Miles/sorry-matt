@@ -207,7 +207,6 @@ export function world(t, { profile = null, tracker = 'github', check = 'node -e 
     // #139: what an agent's work changes, per ticket: { path, lines }. The default is a code file of 60 lines, which
     // tier.mjs judges standard (a prove-it review); 50 lines or fewer is light (a minimal review under review: full).
     change: {},
-    openIssues: () => 3, // #244: the open issues `gh issue list --state open` counts
   };
   h.iso = () => new Date(h.now).toISOString().replace(/\.\d{3}Z$/, 'Z');
   /** A reviewer's report written on the run's clock: its mtime is the test's `now` (or `at`), not the wall clock's. */
@@ -418,9 +417,7 @@ export function world(t, { profile = null, tracker = 'github', check = 'node -e 
         code = e.status ?? 1;
       }
     } else if (cmd === 'gh') {
-      if (args[0] === 'issue' && args[1] === 'list') out = `${h.openIssues()}
-`; // #244: `--json number --jq length`
-      else if (args[0] === 'issue') {
+      if (args[0] === 'issue') {
         // gh issue view off a TTY: --json gives the fields asked for; --comments prints the comments only, not the body
         const id = `#${args[2]}`;
         const comments = h.comments[id] ?? [];
@@ -483,11 +480,6 @@ export function world(t, { profile = null, tracker = 'github', check = 'node -e 
     timeout: () => 'reassign',
     'red-light': () => 'handled',
     'file-issue': () => ({ outcome: 'filed', value: '#99' }),
-    observations: () => ({ outcome: 'filed', value: '#90' }),
-    'observations-final': () => 'checked',
-    'follow-up': () => 'added', // #244
-    'follow-up-close': () => 'closed',
-    'open-issues': () => ({ outcome: 'counted', value: '3' }),
     'verify-local': () => 'green',
     'deliver-ticket': () => 'done',
     'deliver-line': () => 'done',

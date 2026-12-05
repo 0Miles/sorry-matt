@@ -63,46 +63,22 @@ test('#138: a prove-it review is a foreground spawn whose spawn file brief.mjs r
   assert.deepEqual(h.state().tickets['#1'].reviews.map((r) => [r.kind, r.mode, r.verdict]), [['full', 'initial', 'fix'], ['full', 'recheck', 'pass']]);
 });
 
-test('#142: a review reporting observations or pre-existing gets one raw ticket; the recheck adds its new items to the same one', (t) => {
+test('#142, #261: a review reporting observations or pre-existing keeps the counts on the review; nothing is filed and the wrap-up sums them', (t) => {
   const h = world(t);
   h.policy.review = (a) =>
     a.tickets[0] !== '#1' ? 'pass' : a.meta.mode === 'initial' ? { outcome: 'fix', findings: 'F1', observations: 2, preExisting: 1 } : { outcome: 'pass', observations: 1, preExisting: 0 };
-  const filed = [];
-  h.policy.observations = (a) => {
-    filed.push(a);
-    if (a.id === 'observations:#1:2') {
-      // the recheck's items go to the raw ticket of the initial review, not to another one
-      const other = h.tick('record', h.path, a.id, '--outcome', 'filed', '--value', '#91');
-      assert.equal(other.code, 3, 'another issue id is refused');
-      assert.match(other.err, /#90/);
-    }
-    return { outcome: 'filed', value: '#90' };
-  };
   assert.equal(h.untilDone().then, 'done');
   assert.equal(stage(h, '#1'), 'delivered');
   assert.equal(stage(h, '#2'), 'delivered');
   // the counts are in the state, one pair per review
   assert.deepEqual(h.state().tickets['#1'].reviews.map((r) => [r.mode, r.verdict, r.observations, r.preExisting]), [['initial', 'fix', 2, 1], ['recheck', 'pass', 1, 0]]);
   assert.deepEqual(h.state().tickets['#2'].reviews.map((r) => [r.observations, r.preExisting]), [[0, 0]]);
-  // one judge per review with something to file, each handed out once; nothing for #2, whose review had none
-  assert.deepEqual(filed.map((a) => [a.kind, a.id, a.tickets]), [['judge', 'observations:#1:1', ['#1']], ['judge', 'observations:#1:2', ['#1']]]);
-  assert.equal(h.log.filter((a) => a.step === 'observations').length, 2);
-  const [initial, recheck] = filed;
-  // the initial review: open one raw ticket from the two sections of the review block in the status record
-  assert.match(initial.do, /2 observations and 1 pre-existing/);
-  assert.match(initial.do, /one raw ticket/);
-  assert.ok(initial.do.includes('the comment on o/r#1 whose first line is `<!-- sorry-matt:status -->`'), initial.do);
-  assert.match(initial.do, /`observations` and `pre-existing` sections/);
-  assert.match(initial.record, /--outcome filed --value <issue id>$/);
-  // the recheck: the new items go into the same raw ticket
-  assert.match(recheck.do, /1 observation and 0 pre-existing/);
-  assert.ok(recheck.do.includes('#90') && /not another/.test(recheck.do), recheck.do);
-  // filing does not hold the ticket up: the initial review's fix round starts in the list that hands the judge out
-  const list = h.wakes.flat().find((o) => o.actions.some((a) => a.id === 'observations:#1:1'));
-  assert.ok(list.actions.some((a) => a.id.startsWith('stage:#1:fixing') && a.batch === 1), 'the fix round goes on beside it');
-  // and the wrap-up comes after every filing
-  const steps = h.log.map((a) => a.step);
-  assert.ok(steps.lastIndexOf('observations') < steps.indexOf('wrap-up'));
+  // no judge files them
+  assert.equal(h.log.filter((a) => a.step === 'observations').length, 0);
+  // the wrap-up: the sums over #1's reviews and the status record that holds them; nothing for #2, whose review had none
+  const wrap = h.log.find((a) => a.step === 'wrap-up');
+  assert.deepEqual(wrap.meta.observations.map((x) => [x.ticket, x.observations, x.preExisting, x.reviews]), [['#1', 3, 1, 2]]);
+  assert.ok(wrap.meta.observations[0].record.includes('the comment on o/r#1 whose first line is `<!-- sorry-matt:status -->`'), wrap.meta.observations[0].record);
 });
 
 test('#142: a prove-it review is recorded with both counts; a minimal review takes neither', (t) => {
@@ -287,7 +263,7 @@ test('#143: a review host that returns its report in the foreground is recorded 
   assert.equal(st.usage.timeoutStops, 0);
 });
 
-test('#142 × #143: a review host in the background brings its counts with the collect: above 0 they get the observations judge; with one missing the collect is refused (2)', (t) => {
+test('#142 × #143: a review host in the background brings its counts with the collect: kept on the review and listed at the wrap-up; with one missing the collect is refused (2)', (t) => {
   const h = world(t);
   h.reviewBackground = true;
   // the spawn's record of a host in the background has no report yet: the counts are refused there
@@ -320,22 +296,15 @@ test('#142 × #143: a review host in the background brings its counts with the c
     }
     return { outcome: 'pass', observations: 2, preExisting: 1 };
   };
-  const filed = [];
-  h.policy.observations = (a) => {
-    filed.push(a);
-    return { outcome: 'filed', value: '#90' };
-  };
   assert.equal(h.untilDone().then, 'done');
   assert.equal(spawned, 1);
   assert.equal(checked, 1);
   assert.equal(stage(h, '#1'), 'delivered');
-  // the counts are on the review the collect recorded, and they brought the one raw ticket
+  // the counts are on the review the collect recorded, and the wrap-up lists them
   assert.deepEqual(h.state().tickets['#1'].reviews.map((r) => [r.kind, r.mode, r.verdict, r.observations, r.preExisting]), [['full', 'initial', 'pass', 2, 1]]);
   assert.deepEqual(h.state().tickets['#2'].reviews.map((r) => [r.observations, r.preExisting]), [[0, 0]]);
-  assert.deepEqual(filed.map((a) => [a.id, a.tickets]), [['observations:#1:1', ['#1']]]);
-  assert.match(filed[0].do, /2 observations and 1 pre-existing/);
-  const steps = h.log.map((a) => a.step);
-  assert.ok(steps.lastIndexOf('observations') < steps.indexOf('wrap-up'));
+  assert.equal(h.log.filter((a) => a.step === 'observations').length, 0);
+  assert.deepEqual(h.log.find((a) => a.step === 'wrap-up').meta.observations.map((x) => [x.ticket, x.observations, x.preExisting]), [['#1', 2, 1]]);
 });
 
 test('#143: a review host past its time limit is found by the deadline scan; the first stop reassigns the review, the second marks it stuck', (t) => {

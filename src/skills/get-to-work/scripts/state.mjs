@@ -14,10 +14,9 @@
 //   node state.mjs profile  <state> [--review full|minimal] [--fixRounds 0|1|2] [--recheck true|false]
 //                           [--onUnfixed stuck|file-issue] [--expand agent|skip]
 //                           [--integrate aggregate-pr|direct|ticket-pr] [--ci read|skip] [--simplify true|false]
-//                           [--observations file|follow-up]
 //   node state.mjs show     <state>
 //   node state.mjs resume   <state>
-//   node state.mjs add      <state> <ticket>... --line <integration branch> [--derived observations]
+//   node state.mjs add      <state> <ticket>... --line <integration branch>
 //   node state.mjs bundle   <state> <lead> <member>...
 //   node state.mjs line     <state> <integration branch> [--lines <line>,<line>] [--tip <sha>]
 //                           [--base <sha> --synced yes|no]
@@ -56,8 +55,9 @@
 //                                                          // unknown (missing in an older file: null; #188)
 //     "created": "<UTC>", "updated": "<UTC>", "revision": <writes so far>,
 //     "imported": "<UTC>" | null,                         // set by import
-//     "profile": null | { "review", "fixRounds", "recheck", "onUnfixed", "expand", "integrate", "ci", "simplify",
-//                         "observations" },                // observations: #244; missing in an older profile: file
+//     "profile": null | { "review", "fixRounds", "recheck", "onUnfixed", "expand", "integrate", "ci", "simplify" },
+//                                                          // an older one may hold observations (#244, retired by
+//                                                          // #261): read and ignored
 //                                                          // written once (see Profile); null: the defaults
 //     "lines": { "<integration branch>": {
 //         "lines": ["<frontier.mjs line>"],                // the lines joined into this branch at the freeze
@@ -120,9 +120,8 @@
 //         "history": [{ "from", "to", "at", "reason" }],
 //         "members": ["<ticket>"],                         // #205: a bundle's other tickets, this one its lead;
 //                                                          // missing on a ticket that leads no bundle
-//         "derived": "observations" } },                   // #244: a follow-up ticket, added after the freeze from a
-//                                                          // line's observation ticket (add --derived); missing on
-//                                                          // a frozen ticket
+//         "derived": "observations" } },                   // only in an older file (#244, retired by #261): a
+//                                                          // follow-up ticket; kept as it is
 //     "usage": { "started": "<UTC>" | null, "startedNote": <text> | null, "waitingSeconds": <n>,
 //                "spawns": <n>, "spawnsSource": "counters" | "host", "rounds": <dispatch points>,
 //                "noProgress": <n>, "snapshot": { "tips", "terminal" } | null,
@@ -193,15 +192,10 @@
 //   simplify   true (default) | false.
 //              These three are read by the host and the later scripts; no guard here relaxes for them (delivered
 //              still needs its merge SHA).
-//   observations  file (default) | follow-up (#244): what becomes of a line's observation ticket (the raw ticket its
-//              reviews' observations and pre-existing go to). file: it stays a raw ticket outside the run. follow-up:
-//              once the line's tickets are merged, tick adds it to the run as a follow-up ticket (`add --derived
-//              observations`, the one way a ticket joins after the freeze), which walks the same stages and guards;
-//              a follow-up's own observations go to a raw ticket of their own and derive none (tick.mjs header,
-//              Follow-ups). It widens what the run takes on, never what a guard accepts.
 // A profile holds these fields only: it cannot relax the guard hook's denies of catastrophic actions (deleting or
 // force-pushing the remote main, a recursive delete of a root) or the budget and breaker limits, which stay in the ledger's
-// `budget:` lines; an unknown field is refused.
+// `budget:` lines; an unknown field is refused. A retired field (RETIRED_PROFILE: `observations`, #244, retired by
+// #261) in an older file is read and ignored, and no command writes it.
 //
 // Commands
 //   init      Creates the state with no lines and no tickets. `--tracker` records the run's tracker; without it the
@@ -223,7 +217,7 @@
 //   resume    What a resumed host needs, from the state alone:
 //             { "format", "command": "resume", "run", "tracker", "revision", "profile": <effective>, "profileWritten",
 //               "open": [{ "id", "stage", "line", "agent": { "id", "type" } | null, "deadline", "members"?,
-//                          "pr", "stackParent", "waitingOn", "derived"? }],   // not at an end; derived: #244
+//                          "pr", "stackParent", "waitingOn" }],   // not at an end
 //               "inFlight": [{ "id": "<agent id>", "type", "tickets": [<ticket>], "assigned", "limit", "deadline",
 //                              "extended", "fingerprint", "worktree"?, "line"? }],   // one per agent with a
 //                                                         // deadline (`line` and no tickets: a line's agent);
@@ -238,8 +232,7 @@
 //                                        "local": ["local: <branch> <sha> <result> <reason>"] } },  // for ci.mjs
 //               "usage", "stop" }
 //   add       Adds tickets at candidate on an integration branch (created when new). Refused for a known ticket,
-//             and for a member of a bundle. `--derived observations` (#244) marks them follow-up tickets (`derived`),
-//             refused (3) unless the profile's observations is follow-up; the frozen ticket set stays as it was.
+//             and for a member of a bundle.
 //   bundle    (#205) Folds the members into a bundle led by <lead>: they leave `tickets` and are kept, in the order
 //             given, as the lead's `members`. From then on the lead stands for the whole bundle — one dispatch, one
 //             agent, one review, one merge — and every end state, merge SHA and review is the lead's for all of
@@ -368,7 +361,6 @@ export const PROFILE_DEFAULTS = Object.freeze({
   integrate: 'aggregate-pr',
   ci: 'read',
   simplify: true,
-  observations: 'file', // #244
 });
 const PROFILE_VALUES = {
   review: ['full', 'minimal'],
@@ -379,8 +371,9 @@ const PROFILE_VALUES = {
   integrate: ['aggregate-pr', 'direct', 'ticket-pr'],
   ci: ['read', 'skip'],
   simplify: [true, false],
-  observations: ['file', 'follow-up'],
 };
+/** Profile fields an older file may hold, read and ignored: observations (#244, retired by #261). */
+const RETIRED_PROFILE = ['observations'];
 /** The trackers a run can record (#188); null in the state: unknown. cli.mjs holds the one list (#228). */
 export const TRACKERS = CLI_TRACKERS;
 /**
@@ -388,7 +381,11 @@ export const TRACKERS = CLI_TRACKERS;
  * state from before #188), keep aggregate-pr. PROFILE_DEFAULTS holds the tracker-less one.
  */
 export const integrateDefault = (tracker) => (tracker === 'github' ? 'ticket-pr' : PROFILE_DEFAULTS.integrate);
-export const profileOf = (state) => ({ ...PROFILE_DEFAULTS, integrate: integrateDefault(state.tracker), ...(state.profile ?? {}) });
+export const profileOf = (state) => {
+  const p = { ...PROFILE_DEFAULTS, integrate: integrateDefault(state.tracker), ...(state.profile ?? {}) };
+  for (const k of RETIRED_PROFILE) delete p[k];
+  return p;
+};
 const VERDICTS = ['query-failed', 'no-run', 'red', 'running', 'cancelled', 'green'];
 const LOCAL_REASONS = ['no-origin', 'ci-not-covering', 'no-verdict'];
 const ADDABLE = ['fullVerifications', 'compactions'];
@@ -668,8 +665,6 @@ function check(state, bad) {
     need(Array.isArray(t.merges) && t.merges.every((m) => isObject(m) && SHA.test(m.sha)), `${w}.merges`, 'is not a list of { sha }');
     need(Array.isArray(t.history) && t.history.every((h) => isObject(h) && STAGES.includes(h.to)), `${w}.history`, 'is not a list of transitions');
     // #205: a bundle's other tickets; missing in an older file and on a ticket that leads no bundle
-    // #244: a follow-up ticket; missing on a frozen ticket
-    need(t.derived === undefined || t.derived === 'observations', `${w}.derived`, 'is not "observations"');
     need(t.members === undefined || (Array.isArray(t.members) && t.members.length > 0 && t.members.every((m) => isId(m) && m !== id && !(m in state.tickets))), `${w}.members`, 'is not a list of ticket ids outside the tickets');
   }
   const memberIds = Object.values(state.tickets).flatMap((t) => t.members ?? []);
@@ -700,6 +695,7 @@ function profileProblem(p) {
   if (p === null) return null;
   if (!isObject(p)) return 'is not an object or null';
   for (const [k, v] of Object.entries(p)) {
+    if (RETIRED_PROFILE.includes(k)) continue;
     if (!(k in PROFILE_VALUES)) return `has ${k}, which is not a profile field (${Object.keys(PROFILE_VALUES).join(', ')}); confirmations and budget limits are not in a profile`;
     if (!PROFILE_VALUES[k].includes(v)) return `${k} is ${JSON.stringify(v)}, expected one of ${PROFILE_VALUES[k].map((x) => JSON.stringify(x)).join(', ')}`;
   }
@@ -1137,7 +1133,7 @@ function resume(state) {
   for (const [id, t] of Object.entries(state.tickets)) {
     const a = t.assignment;
     if (TERMINAL.includes(t.stage)) terminal[t.stage].push(id);
-    else open.push({ id, stage: t.stage, line: t.line, agent: a && a.agentId ? { id: a.agentId, type: a.type } : null, deadline: a ? a.deadline : null, ...(t.members ? { members: t.members } : {}), pr: t.pr, stackParent: t.stackParent, waitingOn: t.waitingOn, leftForHuman: t.leftForHuman, ...(t.derived ? { derived: t.derived } : {}) });
+    else open.push({ id, stage: t.stage, line: t.line, agent: a && a.agentId ? { id: a.agentId, type: a.type } : null, deadline: a ? a.deadline : null, ...(t.members ? { members: t.members } : {}), pr: t.pr, stackParent: t.stackParent, waitingOn: t.waitingOn, leftForHuman: t.leftForHuman });
     if (!a || a.deadline === null) continue;
     if (a.agentId === null) {
       unnamed.push(id);
@@ -1174,15 +1170,11 @@ function add(path, rest, flags, ctx) {
   if (!rest.length) throw new UsageError('add needs at least one ticket');
   for (const id of rest) if (!isId(id)) throw new UsageError(`${JSON.stringify(id)} is not a ticket id`);
   if (new Set(rest).size !== rest.length) throw new UsageError('a ticket is named twice');
-  if (flags.derived !== undefined) oneOf(flags.derived, ['observations'], '--derived');
   return update(path, ctx.now, (state) => {
     for (const id of rest) if (id in state.tickets) throw new Refusal(`${id} is already a ticket of this run (on ${state.tickets[id].line})`);
     for (const id of rest) if (leadOf(state, id)) throw new Refusal(`${id} is already a member of bundle ${leadOf(state, id)}`);
-    // #244: a follow-up ticket joins the run after the freeze only under observations: follow-up
-    const observations = profileOf(state).observations;
-    if (flags.derived && observations !== 'follow-up') throw new Refusal(`--derived observations adds a follow-up ticket, which needs profile observations: follow-up; this run's is ${observations}`);
     state.lines[flags.line] ??= newLine();
-    for (const id of rest) state.tickets[id] = { ...newTicket(flags.line), ...(flags.derived ? { derived: flags.derived } : {}) };
+    for (const id of rest) state.tickets[id] = newTicket(flags.line);
     return { tickets: view(state, rest) };
   });
 }
@@ -1636,7 +1628,7 @@ const COMMANDS = {
   import: [importLedger, { from: 'one', ledger: 'one', ...NOW }],
   show: [(path) => ((s) => withProblems(s, s))(load(path, { lenient: true })), {}],
   resume: [(path) => ((s) => withProblems(s, resume(s)))(load(path, { lenient: true })), {}],
-  add: [add, { line: 'one', derived: 'one', ...NOW }],
+  add: [add, { line: 'one', ...NOW }],
   bundle: [bundle, NOW],
   line: [line, { lines: 'one', tip: 'one', base: 'one', synced: 'one', ...NOW }],
   profile: [profile, { ...Object.fromEntries(Object.keys(PROFILE_VALUES).map((k) => [k, 'one'])), ...NOW }],

@@ -29,7 +29,7 @@ _Avoid_：完整審查、full 審查（full 是審查分級的值，不是審查
 _Avoid_：相關票、其他票清單
 
 **由他票涵蓋**：
-審查候選的一種裁決：缺口或後續工作正是某張兄弟票要做的，而且不命中 acceptance、regression、red、safety。不算 finding，也不開觀察票。
+審查候選的一種裁決：缺口或後續工作正是某張兄弟票要做的，而且不命中 acceptance、regression、red、safety。不算 finding，也不記成觀察。
 _Avoid_：重複、已知問題
 
 ## 派票
