@@ -139,16 +139,22 @@
 //   merge binds no head): it stays left for a person.
 //
 // The review tier picks the review (#139)
-//   Under review: full, before a ticket's review tick hands out an exec of prove-it's `tier.mjs judge --base <fixed
+//   Under review: sensitive (the default) and full, before a ticket's review tick hands out an exec of prove-it's `tier.mjs judge --base <fixed
 //   point> --head <ticket branch>` in the repo (step `tier`, stdout `tick/tier/<ticket key>-<k>.json`, k the number
 //   of the initial review). It is judged at each initial review; a recheck, and a retry after stuck, keep the tier of
-//   the initial review they follow. light gets the minimal review as review: minimal has it (its report file, its
-//   `--kind minimal` record, its freshness check); standard and full get the prove-it review below, with that output
-//   as the values file's `tier`. An output that cannot be read counts as full, with `tier` null: prove-it judges it.
-//   The review is recorded with `--tier` (state.mjs review; for a review host that went to the background, by its
-//   collect): under review: full a minimal review lets the ticket queue only with tier light. A light ticket's minimal
-//   review is a minimal review throughout: its record takes no counts (#142), and it has no assignment record or time
-//   limit (#143); those go with the prove-it review.
+//   the initial review they follow. Under full, light gets the minimal review as review: minimal has it (its report
+//   file, its `--kind minimal` record, its freshness check) and standard and full get the prove-it review below, with
+//   that output as the values file's `tier`. Under sensitive only a change on a sensitive path (the output's
+//   `reasons`) gets the prove-it review; light, standard, and full for its size alone get the minimal one
+//   (state.mjs minimalReviewAllowed, which guards queued too). An output that cannot be read counts as full, with
+//   `tier` null, and gets the prove-it review under both: prove-it judges it.
+//   The review is recorded with `--tier` and `--tier-reason` (state.mjs review; for a review host that went to the
+//   background, by its collect), which queued needs for a minimal review. A minimal review picked by the tier is a
+//   minimal review throughout: its record takes no counts (#142), and it has no assignment record or time limit
+//   (#143); those go with the prove-it review.
+//   A minimal recheck's brief names the previous report and asks whether its findings are closed. A new problem is a
+//   finding there only when it is a criterion not met, red, a loss, a leak or a security hole, or the fix introduced
+//   it; at the last recheck (no fix round left) one that only a coincidence of unlikely conditions reaches is a note.
 //
 // The review (#138)
 //   A ticket in review whose review is the prove-it review gets the review host agent: an exec of `brief.mjs review` with the values
@@ -358,9 +364,10 @@
 // that owns it: integrate.mjs ticket-init (the ticket branch and worktree, the branch recorded) and merge (merge,
 // record, Local Markdown delivery, delivered, push, cleanup; a conflict aborts and exits 4, and the ticket goes to
 // a merge agent, after whose commit the same command is run again), verify.mjs (local verification and its per-SHA
-// record; exit 4 asks the host for the checks, exit 5 skips the SHA this wake-up), and the gates of state.mjs check
+// record; exit 4 asks the host for the checks, exit 5 skips the SHA this wake-up), the gates of state.mjs check
 // (`stopped` and `finish` before the wrap-up; `finish` only under the profile's integrate: aggregate-pr and ci: read,
-// which is what gates.mjs's finish assertions assume). A gate that fails exits 4: the next list carries the
+// which is what gates.mjs's finish assertions assume), and retro.mjs record
+// (once, after those gates and before the wrap-up; no exit of it stops the finish). A gate that fails exits 4: the next list carries the
 // `failed` judge, and the host puts right what the gate's output lists before retry.
 //
 // Files: the run directory is `<state dir>/<run>/` (`acceptance/`, `files/`, `overlap/`, `sendback/` as SKILL.md
@@ -380,7 +387,7 @@ import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import { UsageError, TRACKERS, parseJson, failure, runIfEntry } from './cli.mjs';
-import { load, update, main as stateMain, TERMINAL, profileOf, FINDING_COUNTS, isText } from './state.mjs';
+import { load, update, main as stateMain, TERMINAL, profileOf, FINDING_COUNTS, isText, countersFiles, minimalReviewAllowed } from './state.mjs';
 import { main as deadlineMain } from './deadline.mjs';
 import { mergeCommand, ticketOwners } from './merges.mjs';
 import { description as roleDescription, fallbackPath, AGENT_TYPES, reportField } from './brief.mjs';
@@ -564,7 +571,7 @@ function viewOf(root, deps, views) {
  * nothing of it) and write the run's own files, and `gh`, which reads and writes GitHub, not the local repository.
  * integrate.mjs, `git` itself and verify.mjs (it runs the project's own checks in a worktree) are not among them.
  */
-const GIT_NEUTRAL_SCRIPTS = new Set(['state.mjs', 'deadline.mjs', 'brief.mjs', 'overlap.mjs', 'ci.mjs', 'frontier.mjs', 'acceptance.mjs', 'merge-gate.mjs', 'tier.mjs']);
+const GIT_NEUTRAL_SCRIPTS = new Set(['state.mjs', 'deadline.mjs', 'brief.mjs', 'overlap.mjs', 'ci.mjs', 'frontier.mjs', 'acceptance.mjs', 'merge-gate.mjs', 'tier.mjs', 'retro.mjs']);
 const keepsGitView = (a) => a.argv[0] === 'gh' || (a.argv[0] === 'node' && GIT_NEUTRAL_SCRIPTS.has(basename(a.argv[1] ?? '')));
 
 /** The merge commit that brought ticket `t` into `target`, or null when it is not merged. */
@@ -602,8 +609,19 @@ function checksText(t) {
   return `targeted checks green (status record)${r ? `; ${r.kind} ${r.mode} review: ${r.verdict}` : ''}`;
 }
 
+const RETRO_ID = 'retro:record';
+
 /** One builder per operation the host is handed: an exec of the script that owns it. */
 export const OPERATIONS = {
+  // retro.mjs record, once, before the wrap-up. A run with no ledger or no counters file is recorded too: retro.mjs
+  // gives the reason its token counts are null. 1 (a file it could not read or write) and 2 settle it as well.
+  retro: (c) =>
+    exec(
+      RETRO_ID,
+      'retro',
+      ['node', js('retro.mjs'), 'record', '--state', c.path, '--counters', countersFile(c) ?? countersFiles(c.path)[0] ?? `${c.path}.counters.json`, '--ledger', c.cfg.ledger ?? c.path.replace(/(\.state)?\.json$/i, '.md')],
+      { stdout: c.tick('retro.json'), okExit: [0, 1, 2] },
+    ),
   // integrate.mjs ticket-init: the ticket branch from the line's tip, its worktree, the branch recorded.
   // Under integrate: ticket-pr (#193, #195) the cut point is the ticket's own: origin/<base> for a ticket that is not
   // stacked, the upstream ticket branch for a stacked one — integrate.mjs decides by the ticket's #188 fields; --base
@@ -1784,10 +1802,10 @@ function stepInReview(c, id, t) {
   const against = cmp.file;
   const ag = cmp.id;
   if (cmp.waiting) return; // a bundle's comparison is written once each of its tickets' is done (#205)
-  // #139: under review: full the review tier picks the review; it is judged first, once per initial review
-  const tier = c.profile.review === 'full' ? reviewTier(c, id, t) : null;
+  // #139: the review tier picks the review, unless every ticket gets the minimal one; it is judged first, once per initial review
+  const tier = c.profile.review === 'minimal' ? null : reviewTier(c, id, t);
   if (tier === undefined) return void faceFile(c, id, t, [], `review:${tag}`); // the ticket face is fetched meanwhile
-  if (c.profile.review === 'minimal' || tier.tier === 'light') {
+  if (minimalReviewAllowed(c.profile.review, tier?.tier ?? null, tier?.reasons ?? null)) {
     const brief = c.tick('review', `${keyOf(id)}-${tag}.md`);
     const report = c.tick('review', `${keyOf(id)}-${tag}.report.md`); // the fix round's findings come from here
     const body = faceFile(c, id, t, [], `review:${tag}`); // the ticket as it is at this review
@@ -1809,6 +1827,7 @@ function stepInReview(c, id, t) {
         `- Acceptance snapshot: ${c.acceptanceFile(id)}; the comparison with the ticket now: ${against}.`,
         ...(c.members(id).length ? [`- This is a bundle of ${c.group(id).join(', ')} (#205): review the whole diff once against every ticket's criteria; each criterion names its ticket.`] : []),
         `- A blocking finding is a criterion the change does not meet, or a defect it introduces that breaks behaviour. Style, taste and pre-existing problems are not findings.`,
+        ...(mode === 'recheck' ? minimalRecheck(c, id, t) : []),
         ...minimalTests(c, id, t),
         '',
         'Report in at most 15 lines: `verdict: pass | fix`, then one line per finding: `<id>: <file:line> <what is wrong> <evidence>`.',
@@ -1831,6 +1850,22 @@ function stepInReview(c, id, t) {
     });
   }
   return proveItReview(c, id, t, { mode, tag, against, ag, previous: mode === 'recheck' || retrying, tier });
+}
+
+/**
+ * A minimal recheck's lines: the previous findings to close, and which new problems still block. Each fix round adds
+ * lines a fresh reader can find one more corner case in, so without a bar the rounds run out on corner cases.
+ */
+function minimalRecheck(c, id, t) {
+  const last = t.fixRounds >= c.profile.fixRounds;
+  const previous = reportAt(c.flag(id)) ?? `the latest review block of its status record (${statusRecordOf(c, id, t)})`;
+  return [
+    `- This is a recheck${last ? ', and the last one: no fix round is left' : ''}. The previous review's findings are in ${previous}. Say of each whether it is closed; one still open stays a finding under its id.`,
+    '- A problem that review did not report is a finding when it is a criterion the change does not meet, a red test, data loss, a leak or a security hole. Any other one is a finding only when the commits since that review introduced it: reproduce it on the commit before them too, and when it is there as well it is not.',
+    ...(last
+      ? ['- As this is the last recheck, a new problem that only a coincidence reaches — several unlikely conditions at once, such as a clock jump, or a failure and a page switch while a request is in flight — is not a finding, unless a criterion names that situation or it is a red test, data loss, a leak or a security hole. List it after the findings under `notes:`; notes do not change the verdict.']
+      : []),
+  ];
 }
 
 /**
@@ -3413,14 +3448,14 @@ function predictedOf(c, id) {
   return out;
 }
 
-/** The spawns used so far: the budget hook's `<run>.counters.json` beside the state when it has a count, else usage's. */
+/** The budget hook's counters file of this run (state.mjs countersFiles), or null when there is none. */
+const countersFile = (c) => countersFiles(c.path, c.cfg.ledger).find((f) => c.deps.exists(f)) ?? null;
+
+/** The spawns used so far under the run's ledger: the budget hook's count when it has one, else usage's. */
 function spawnsUsed(c) {
-  const counters = c.path.replace(/\.state\.json$/i, '.counters.json');
-  if (counters !== c.path && c.deps.exists(counters)) {
-    const data = readJsonFile(c.deps, counters);
-    if (data && Number.isInteger(data.spawns)) return data.spawns;
-  }
-  return c.state.usage.spawns;
+  const counters = countersFile(c);
+  const data = counters && readJsonFile(c.deps, counters);
+  return data && Number.isInteger(data.spawns) ? data.spawns : c.state.usage.spawns;
 }
 
 function progressPlan(c) {
@@ -3572,6 +3607,13 @@ function observationRows(c) {
   return rows;
 }
 
+/** What the wrap-up says of the retro record: its exit and output when it failed, its gaps when it has some; else null. */
+function retroProblem(c) {
+  const { exit, log } = c.book.done[RETRO_ID];
+  const gaps = exit === 0 ? (readJsonFile(c.deps, c.tick('retro.json'))?.gaps ?? []) : [];
+  return exit !== 0 || gaps.length ? { exit, gaps, ...(log ? { log } : {}) } : null;
+}
+
 /** After a stop: everything not dispatched, and every expansion, is awaiting ruling. */
 function stepStop(c) {
   const stop = c.state.stop;
@@ -3631,6 +3673,11 @@ function stepFinish(c) {
       ),
     );
   }
+  // The run's rows of the retro file, while its transcripts are still there: an exec, so no host has to remember it.
+  // Its failure stops nothing: the wrap-up says that there is no record, or which token counts are missing, and why.
+  if (c.emit(OPERATIONS.retro(c))) return;
+  const retro = retroProblem(c);
+  const recorded = retro ? ` The run's retro record ${retro.exit === 0 ? `has token counts it could not read (${retro.gaps.join('; ')})` : `was not written (retro.mjs exited ${retro.exit}${retro.log ? `; its output is in ${retro.log}` : ''})`}: say so in one line of the closing summary, and go on.` : '';
   const skipped = simplifySkipped(c);
   const untested = untestedTickets(c); // #242
   const unverified = untested.length ? ` Tests with no result (unverified, test timeout) — list them in the final output: ${untested.map((x) => `${x.ticket}: ${x.commands.join('; ')}`).join(' | ')}.` : '';
@@ -3655,10 +3702,10 @@ function stepFinish(c) {
           amended.length
             ? ` Left for a person because a ruling amended their acceptance (meta.amended, with each one's ruling files and criteria before and after): ${amended.map((x) => `PR ${x.pr} (${x.ticket})`).join(', ')}. They stay on the human-work list; have-it-all-done's handoff asks once whether to merge them, and runs meta.amended's check, the merge and its record for each one the user authorizes (FINISH.md, integrate: ticket-pr).`
             : ''
-        }${observed} Record done.`,
+        }${observed}${recorded} Record done.`,
         ['done'],
         [doc('FINISH.md', 'integrate: ticket-pr'), ...(observations.length ? [doc('FINISH.md', 'Observations')] : [])],
-        { after, meta: { tickets: rows, humanWork: human, ...(amended.length ? { amended } : {}), ...(untested.length ? { untested } : {}), ...(observations.length ? { observations } : {}) } },
+        { after, meta: { tickets: rows, humanWork: human, ...(amended.length ? { amended } : {}), ...(untested.length ? { untested } : {}), ...(observations.length ? { observations } : {}), ...(retro ? { retro } : {}) } },
       ),
     );
     return;
@@ -3669,13 +3716,13 @@ function stepFinish(c) {
       'wrap-up',
       `Every line is through the finish. Read FINISH.md and do what is left after the lines' delivery: the cleanup (clean-it-up), the merge where authority allows${profile.integrate === 'direct' ? ' (integrate: direct — the tickets are on the base branch already; there is no aggregate PR)' : ' (merge queue included)'}, closing tickets, the final output with the reconciliation table, run metrics and spawn breakdown, and the ledger's ended marker when standalone.${
         skipped.length ? ` Lines that skipped the simplify pass: write each reason into the self-answer log and list the lines in the closing summary — ${skipped.map((x) => `${x.line}: ${x.reason}`).join('; ')}.` : ''
-      }${unverified}${observed} Record done.`,
+      }${unverified}${observed}${recorded} Record done.`,
       ['done'],
       [doc('FINISH.md', 'after the delivery of each line'), ...(observations.length ? [doc('FINISH.md', 'Observations')] : [])],
       {
         after,
-        ...(skipped.length || untested.length || observations.length
-          ? { meta: { ...(skipped.length ? { simplifySkipped: skipped } : {}), ...(untested.length ? { untested } : {}), ...(observations.length ? { observations } : {}) } }
+        ...(skipped.length || untested.length || observations.length || retro
+          ? { meta: { ...(skipped.length ? { simplifySkipped: skipped } : {}), ...(untested.length ? { untested } : {}), ...(observations.length ? { observations } : {}), ...(retro ? { retro } : {}) } }
           : {}),
       },
     ),

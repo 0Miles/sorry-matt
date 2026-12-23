@@ -452,8 +452,8 @@ stuck: <reason (clear: <how to clear it>; completed: <last section done, or none
 `verdict`、`review`、`mode`、`tier` 與區塊裡的相同；`counts` 的前三個數的是區塊裡的條目，沒有寫 0。後四個數的是這一輪的
 裁決（#156，供事後回顧每個成立的 finding 花了多少）：`candidates` 是送去裁決的候選數（Finder、architect 與突變的候選），
 `confirmed` 與 `invalid` 是 verifier 判成立與不成立的數（pre-existing、spec 層級與由他票涵蓋都不算），`blocking` 是成立且
-blocking 的數。`covered`（#205）是區塊 `covered` 段的條目數，沒有寫 0。複驗沒有 Finder：`candidates`、`confirmed` 與 `blocking` 都數 Fix Verifier 回報的本輪新 finding，
-`invalid` 寫 0。寫不進接續紀錄時
+blocking 的數。`covered`（#205）是區塊 `covered` 段的條目數，沒有寫 0。複驗沒有 Finder：`candidates`、`confirmed` 與 `blocking` 都數 Fix Verifier 回報的本輪新 finding
+（最後一次複驗改記成觀察的不算進 `blocking`），`invalid` 寫 0。寫不進接續紀錄時
 （tracker 拒絕、檔案被鎖），`verdict` 寫 `stuck`、`block` 寫你存下的區塊檔的路徑，原因寫寫入失敗的訊息。
 
 **結論定案時移除審查用 worktree。** `verdict` 是 `pass` 或 `stuck`，或這是第二次複驗（上一個區塊是
@@ -489,7 +489,8 @@ ticket 分支尖端，不另建；`tier` 沿用初審的。複驗不派 Finder �
    判準且第二關的 fixed point 換成上次的 head —— 在定義檔，派工不重述。
 
    它對每則 finding 回報**已關閉**或**未關閉**，附 `file:line`，以及修正 diff 的改動行裡命中判準、成立的本輪新
-   finding（附 `rule` 與修法方向）。回報最後一行 `noticed`：同一則 finding 的其他寫法、修正 diff 以外的行、沒命中
+   finding（附 `rule`、修法方向、上次的 head 上同一情境的結果，以及 `reach`：`ordinary` 或 `coincidence`）。
+   本輪新 finding 只出自這份回報：不另派 verifier 找新問題；上次的 head 上同樣失效的不是本輪新 finding，記成觀察。回報最後一行 `noticed`：同一則 finding 的其他寫法、修正 diff 以外的行、沒命中
    判準的問題、修正行沒被測試釘住的疑慮，由你當成觀察。
 2. **實跑**：只跑 findings 的範圍 —— 涵蓋 finding 行的測試，加上修正新增的測試。不論審查分級，都不重跑初審的
    `affected`、不跑 `scope.mjs`，也不沿用修正 agent 回報的結果。`live run` 行寫 `scope=findings`，`ci` 照第 1 節的
@@ -501,6 +502,11 @@ ticket 分支尖端，不另建；`tier` 沿用初審的。複驗不派 Finder �
 4. **驗收比對**：讀呼叫方附上的新比對輸出。`check.changed` 為 false，`acceptance` finding 才算
    關閉；為 true 時它維持未關閉，原本沒有的就依第 1 節記成本輪新 finding。
 
+**最後一次複驗不為巧合擋票。** 上一個區塊是 `mode: recheck` 的 `fix` 時，這一次就是最後一次，沒有修正輪了。這時
+`rule` 是 `acceptance` 或 `regression`、`reach` 是 `coincidence` 的本輪新 finding 改記成觀察，句末標 `(coincidence)`，不算進
+結論；`red` 與 `safety` 的照樣是 finding，前面每一輪的舊 finding 沒關上也照樣是 `fix`。第一次複驗不套用這條：還有一輪可以
+修，照修。
+
 結論：每則 finding 都已關閉、實跑全綠、上次存活的 mutant 全被殺掉、驗收比對沒有變，而且沒有
 新的 finding → `pass`；否則 `fix`。輸出照第 6 節，`mode: recheck`，每則舊 finding 的 `summary` 前標 `closed` 或
 `open`；`noticed` 的每一行進 `observations`。
@@ -509,5 +515,5 @@ ticket 分支尖端，不另建；`tier` 沿用初審的。複驗不派 Finder �
 卡住；本輪新 finding 與舊 finding 算在同一個輪數裡。
 
 完成判準：每則舊 finding 都有一項 Fix Verifier 裁決與證據（`acceptance` finding 以新的比對輸出裁決）；實跑只跑
-findings 的範圍、沒有重跑 `affected`，突變只重跑上次存活的 mutant；本輪新 finding 都落在修正 diff 的改動行上並帶
-`unpinned` 以外的 `rule`；結論與區塊已依第 6 節寫進接續紀錄。
+findings 的範圍、沒有重跑 `affected`，突變只重跑上次存活的 mutant；本輪新 finding 都落在修正 diff 的改動行上、上次的 head 上
+沒有同樣失效，並帶 `unpinned` 以外的 `rule` 與 `reach`；最後一次複驗的 `coincidence` 已依規則改記成觀察；結論與區塊已依第 6 節寫進接續紀錄。

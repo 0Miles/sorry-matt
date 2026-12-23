@@ -566,7 +566,8 @@ for none. The last four count this round's rulings (#156, so a retro can tell wh
 `candidates` is the candidates sent for a ruling (from the Finders, the architect and mutation), `confirmed` and
 `invalid` the verifier's confirmed and invalid rulings (pre-existing, spec-level and covered count as neither),
 `blocking` the confirmed, blocking ones. `covered` (#205) counts the block's `covered` entries, 0 for none. A recheck has no Finders: `candidates`, `confirmed` and `blocking` each count the Fix
-Verifier's new findings of this round, and `invalid` is 0. When
+Verifier's new findings of this round (`blocking` without those the last recheck turned into observations), and `invalid`
+is 0. When
 the block cannot be written into the status record (the tracker refuses, the file is locked), `verdict` is `stuck`,
 `block` is the path of the block file you saved, and the reason is the write failure's message.
 
@@ -611,7 +612,10 @@ step 1 below.
    the fixed point at the second gate — live in the definition, and the spawn prompt does not restate them.
 
    For each finding it reports **closed** or **open** with `file:line`, and any confirmed new finding of this round on
-   the fix diff's changed lines that meets a rule (with its `rule` and fix direction). The report's last line,
+   the fix diff's changed lines that meets a rule (with its `rule`, fix direction, the result of the same scenario at the
+   previous head, and its `reach`: `ordinary` or `coincidence`). New findings of the round come only from this report: do
+   not dispatch a verifier to look for more; one that fails the same way at the previous head is not a new finding but an
+   observation. The report's last line,
    `noticed`, holds other spellings of the same finding, lines outside the fix diff, problems that meet no rule, and
    doubts that the fix's lines are pinned by tests, which you treat as observations.
 2. **Live run:** run only the findings' scope — the tests covering the finding lines, plus any tests the fix added.
@@ -628,6 +632,12 @@ step 1 below.
    only when `check.changed` is false; when it is true the finding stays open, and if there was none before, record
    one as a new finding in this round per section 1.
 
+**The last recheck does not hold a ticket for a coincidence.** When the previous block is a `mode: recheck` with verdict
+`fix`, this is the last recheck and no fix round is left. A new finding of this round whose `rule` is `acceptance` or
+`regression` and whose `reach` is `coincidence` then becomes an observation, marked `(coincidence)` at the end of its
+sentence, and does not count towards the verdict; `red` and `safety` stay findings, and an earlier finding still open is
+still `fix`. The first recheck does not use this rule: there is a round left, so it is fixed.
+
 Verdict: every finding closed, the live run green, every mutant that survived last time killed, the acceptance diff
 showing no change, and no new finding → `pass`; otherwise `fix`. Output follows section 6 with `mode: recheck`; each
 earlier finding's `summary` is prefixed `closed` or `open`, and every `noticed` line goes into `observations`.
@@ -638,5 +648,6 @@ as the earlier ones.
 
 Done when: every earlier finding has one Fix Verifier ruling with evidence (an `acceptance` finding is ruled on by
 the new acceptance diff output); the live run ran only the findings' scope and did not rerun `affected`, and mutation reran only
-the mutants that survived last time; every new finding of this round sits on a changed line of the fix diff and
-carries a `rule` other than `unpinned`; the verdict and block are written into the status record per section 6.
+the mutants that survived last time; every new finding of this round sits on a changed line of the fix diff, does
+not fail the same way at the previous head, and carries a `rule` other than `unpinned` and a `reach`; at the last recheck
+each `coincidence` became an observation as the rule says; the verdict and block are written into the status record per section 6.

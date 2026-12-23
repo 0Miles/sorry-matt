@@ -474,6 +474,7 @@ test('review fails on queued-review: the passing review was not a full one under
   const lwt = line(w);
   ticket(w, lwt, '#1', 'queued');
   w.edit((s) => {
+    s.reviewDefault = 'full';
     s.tickets['#1'].reviews[0].kind = 'minimal';
   });
   failsOnly(w.check('review'), 'queued-review', /needs a prove-it review/);

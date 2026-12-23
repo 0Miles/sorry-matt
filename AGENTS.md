@@ -468,6 +468,11 @@ skill 之間也 reach 不到 —— 寫成「執行 <user-invoked skill>」的�
 | 代答一覽 | on-behalf list |
 | 自動續跑 | automatic continuation |
 | 放回(續跑的票) | come back |
+| 驗收環境 | acceptance environment |
+| 原生流程 | native flow |
+| 流程合不合適 | whether this flow fits |
+| 最後一次複驗 | last recheck |
+| 巧合(複驗新 finding 的 `reach`) | coincidence |
 
 ## 外部語義來源
 

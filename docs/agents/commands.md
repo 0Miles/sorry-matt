@@ -153,6 +153,7 @@ src/skills/get-to-work/scripts/state.mjs#lastEntry
 src/skills/get-to-work/scripts/state.mjs#currentReview
 src/skills/get-to-work/scripts/state.mjs#currentReport
 src/skills/get-to-work/scripts/state.mjs#unfixedGate
+src/skills/get-to-work/scripts/state.mjs#minimalReviewAllowed
 src/skills/get-to-work/scripts/state.mjs#queueFromReview
 src/skills/get-to-work/scripts/state.mjs#queueFromFix
 src/skills/get-to-work/scripts/state.mjs#stageGuard
@@ -191,6 +192,7 @@ skills/get-to-work/scripts/state.mjs#lastEntry
 skills/get-to-work/scripts/state.mjs#currentReview
 skills/get-to-work/scripts/state.mjs#currentReport
 skills/get-to-work/scripts/state.mjs#unfixedGate
+skills/get-to-work/scripts/state.mjs#minimalReviewAllowed
 skills/get-to-work/scripts/state.mjs#queueFromReview
 skills/get-to-work/scripts/state.mjs#queueFromFix
 skills/get-to-work/scripts/state.mjs#stageGuard

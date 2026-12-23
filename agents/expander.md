@@ -26,6 +26,10 @@ rewritten a fact, the current state wins. Read only: change no code, create no b
 - Each criterion is one observable outcome: which input or action yields which output or state, provable by a test,
   a command, or a live run once the work is done. One that only a person can judge (UI, copy) ends with "eyes-on
   acceptance".
+- **Every criterion can be proved here.** When proving one needs something the repo does not hold (a database, a
+  credential, a device, another operating system), first confirm with one read-only command whether this machine has it.
+  When it does not, write the criterion another way that proves the same outcome; when there is none, write no block,
+  report the ticket as awaiting ruling, and state what is missing and which criterion needs it.
 - Write only what is inside the ticket's scope. Where an open question inside that scope admits a recommendation,
   answer it on the user's behalf and write the answer as a criterion or a ruling.
 - **About 3–5 criteria per ticket** (counting the ones already on it). Each criterion is a surface the review checks
@@ -82,10 +86,10 @@ Fifteen lines at most; give locations, not the blocks themselves:
 
 ```
 expanded: <ticket> → <comment URL, or ticket file path and commit> (acceptance <n> items), …
-awaiting ruling: <ticket: missing fact, or none>
+awaiting ruling: <ticket: missing fact, split, design or environment, or none>
 run-level self-answers: <answers whose cost to reverse crosses tickets, or none>
 ```
 
 Done when: every ticket to expand has one expansion block, or is reported as awaiting ruling with the missing fact,
-the recommended split or the design to settle named; no expansion block, together with the ticket's existing criteria, holds more than five criteria; the tickets'
+the recommended split, the design to settle or the missing environment named; no expansion block, together with the ticket's existing criteria, holds more than five criteria; the tickets'
 existing criteria are unchanged; the report follows the format above.

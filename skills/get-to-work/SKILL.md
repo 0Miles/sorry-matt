@@ -58,6 +58,9 @@ in field 10. The run's machine state, `<run>.state.json` next to the ledger, is 
      write the rulings into the plan's `bundles` (one array of ticket ids per bundle), and rerun `freeze.mjs`: a group
      that does not qualify exits 2 with the reason; put it right. Log each ruling and its reason in the self-answer log;
      do not ask the user.
+   - **Acceptance environment**: composed by `have-it-all-done`, follow the result in ledger field 2. Standalone, check
+     it once as step 2, "Acceptance environment", of the sibling `../have-it-all-done/SKILL.md` says; for what is missing
+     and cannot be started, its question joins step 5's round, and a ticket left unanswered is awaiting ruling.
 5. **Merge authority**: only when this run's `integrate` is `ticket-pr` (the profile step 6 will write; when none is
    written, the default `state.mjs`'s header gives for the tracker). Under `ticket-pr` a merge counts as authorized by
    default, and the authority is obtained at the start, not discovered blocked at the finish.
@@ -72,7 +75,7 @@ in field 10. The run's machine state, `<run>.state.json` next to the ledger, is 
      and its CI is green, may I send the merge (`gh pr merge`, or `gh stack merge` for one stacked with `gh stack`)?",
      recommending "yes", with the permission rule snippet from `ASKING.md` section 5, "From now on", and the note
      that once it is in the settings later runs no longer ask. The question goes through the pre-ask check of
-     `ASKING.md` section 1 and is asked in one go with the freeze's other questions (step 4's base CI question).
+     `ASKING.md` section 1 and is asked in one go with the freeze's other questions (step 4's base CI and acceptance environment questions).
      Composed by `have-it-all-done`, do not ask: follow the outcome the ruling point recorded in ledger field 5; when
      field 5 has no such question, treat it as a refusal and log that in the self-answer log.
    - **Yes**: it counts as "the user said to merge during this run" (`ASKING.md` section 5); record it in ledger
@@ -97,7 +100,8 @@ identifier and blocker map; every excluded ticket has its holder and release con
 `bundleCandidates` has its ruling, bundled or not, in the self-answer log, and every bundle is `state.mjs bundle`d; a `base-ci` warning has the
 ruling point's choice, the user's answer or an on-behalf answer on record; when `integrate` is `ticket-pr` and the
 permission settings do not cover both merge commands, ledger field 5 has the merge authority outcome (yes, refused or
-no answer), and when standalone the freeze's questions were asked in one go; `check freeze` passes; when standalone,
+no answer), and when standalone the freeze's questions were asked in one go; no ticket goes
+into section 1 with a criterion its environment cannot prove; `check freeze` passes; when standalone,
 both `budget:` lines are set from the frozen ticket count.
 
 ## 1. The loop: tick
@@ -247,11 +251,13 @@ each one).
   snapshot and predicted files.
 - **Review method**: before the review tick hands out an exec that judges the **review tier** with `prove-it`'s
   `tier.mjs judge` (once per initial review; a recheck and a retry after stuck keep it), then picks the review method
-  by the profile's `review`: under `review: minimal` always the minimal review; under `review: full` light gets the
-  minimal review — its report file, its `--kind minimal` record and its freshness check, as they are; its record
-  takes no counts, and it has no assignment record or time limit — and standard and full get the prove-it review
-  below, with the review tier in its spawn file and the counts and assignment record of the two items below. You do
-  not judge the tier yourself.
+  by the profile's `review`: under `review: sensitive`, the default, a ticket whose change touches a sensitive path, or
+  whose judge output cannot be read, gets the prove-it review, and the others (one judged full for its line count alone
+  included) the minimal review; under `review: full` light gets the minimal review, standard and full the prove-it
+  review; under `review: minimal` every ticket gets the minimal review and no tier is judged. The minimal review has its
+  own report file, `--kind minimal` record and freshness check; its record takes no counts, and it has no assignment
+  record or time limit. The prove-it review has the review tier in its spawn file and the counts and assignment record of
+  the two items below. You do not judge the tier yourself.
 - **Independent review**: tick writes a values file and `brief.mjs review` turns it into the review host agent's
   spawn file — the fixed rules of the sibling [`REVIEWER.md`](REVIEWER.md) followed by this review's values (repo,
   tracker, ticket face, status record, acceptance snapshot, comparison, fixed point, ticket branch, targeted checks and the
@@ -282,11 +288,15 @@ each one).
 ### Batched fix
 
 Hand the review block's location to the original agent, which keeps its context: it reads each finding's `summary`,
-`evidence` and `fix` verbatim and closes them all in one round; you do not paraphrase. Under `review: minimal`, and for
-a ticket whose review tier is light under `review: full`, the review is the minimal review and there is no review
-block: hand the original agent the path of the reviewer's report file
+`evidence` and `fix` verbatim and closes them all in one round; you do not paraphrase. Under `review: minimal`,
+and for a ticket that gets the minimal review under the other values, there is no review block: hand the original agent the path of the reviewer's report file
 (`tick/review/<ticket key>-<tag>.report.md`), not a review block's location, and it reads each finding there verbatim.
 The state guards the round limit.
+
+**A recheck blocks only on what should block.** A problem that first shows up at a recheck is a finding only when the fix
+caused it, or when it is a criterion not met, a red light, data loss, a leak or a security hole. The last recheck has no fix
+round left: one that needs several unlikely conditions at the same moment is only recorded and does not hold the ticket. The
+criteria are in the reviewer's spawn file and in section 7 of `prove-it`; you do not re-judge.
 
 **Hard rail — a flaky red is always run down to its root cause.** Red and green on one commit is a real failure: a
 root cause in the test's writing fixes the test; in the product, fix it or file a defect ticket. Reruns, relaxed waits,

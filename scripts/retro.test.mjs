@@ -348,7 +348,7 @@ test('record keeps the review, counts, stage times and merge of each ticket', (t
   // 12:10 → 12:40 implementing, 12:40 → 13:00 and 13:20 → 13:30 in review, 13:00 → 13:20 fixing, ...
   assert.deepEqual(one.stageSeconds, { implementing: 1800, 'in-review': 1800, fixing: 1200, queued: 300, integrating: 300 });
   assert.deepEqual([one.mergeSha, one.merges, one.deliveredAt], [SHA1, [SHA1], '2026-03-10T13:40:00Z']);
-  assert.deepEqual(one.profile.review, 'full');
+  assert.deepEqual(one.profile.review, 'sensitive');
   assert.equal(two.endState, 'stuck');
   assert.deepEqual([two.tier, two.verdict, two.findingCounts, two.mergeSha, two.deliveredAt], [null, null, null, null, null]);
 });
@@ -397,7 +397,7 @@ test('#173: the report counts an agent listed on several rows of its run once', 
   assert.equal(g.unknownAgents, 4);
 });
 
-test('#173: a tier counts the review tokens of an agent of a run once; another run with the same id is another agent', (t) => {
+test('#173: a tier counts the review tokens of an agent once, in whatever run; without an id another run is another agent', (t) => {
   const shared = { id: 'x', kind: 'review', description: 'review #1 #2', at: '2026-03-10T12:00:00Z', tokens: tokens(0, 0, 0, 100) };
   const counted = [review('initial', 1)];
   const rows = [
@@ -407,21 +407,42 @@ test('#173: a tier counts the review tokens of an agent of a run once; another r
     row({ run: 'r2', ticket: '#2', tier: 'light', agents: [shared], reviews: counted }),
   ];
   const [g] = reportOf(t, rows).groups;
-  assert.equal(g.tokensByStage.review.total, 200, 'once in r, once in r2');
-  assert.equal(g.byTier.full.reviewTokens, 200);
+  assert.equal(g.tokensByStage.review.total, 100, 'r2 is a continuation that listed the agent of r again');
+  assert.equal(g.byTier.full.reviewTokens, 100);
   assert.equal(g.byTier.light.reviewTokens, 100, "r2's agent is also on a light row");
   // without an id: the run, the description and the spawn time say who it is
   const noId = (description, at) => ({ id: null, kind: 'review', description, at, tokens: tokens(0, 0, 0, 10) });
   const rows2 = [
     row({ ticket: '#1', agents: [noId('review #1 #2', 'T1'), noId('review #1', 'T1')], reviews: counted }),
     row({ ticket: '#2', agents: [noId('review #1 #2', 'T1'), noId('review #1 #2', 'T2')], reviews: counted }),
+    row({ run: 'r2', ticket: '#3', tier: 'light', agents: [noId('review #1 #2', 'T1')], reviews: counted }),
   ];
   const [h] = reportOf(t, rows2).groups;
-  assert.equal(h.tokensByStage.review.total, 30);
+  assert.equal(h.tokensByStage.review.total, 40);
   assert.equal(h.byTier.standard.reviewTokens, 30);
   // --by tier: an agent on rows of two groups counts once in each
   const byTier = reportOf(t, rows.slice(2), ['--by', 'tier']).groups.map((x) => [x.key, x.tokensByStage.review.total]);
   assert.deepEqual(byTier, [['full', 100], ['light', 100]]);
+});
+
+test('runs that share a ledger each record the spawns of their own part of its log', (t) => {
+  const w = world(t); // run-1: its spawns are of 12:10 to 13:45
+  const at = (file, n, { finished = null, created = '2026-03-10T12:00:00Z' }) => {
+    const s = JSON.parse(readFileSync(w.statePath, 'utf8'));
+    return write(join(dirname(w.statePath), file), { ...s, run: n, created, tick: { config: { base: 'main' }, finished } });
+  };
+  w.edit((s) => Object.assign(s, { tick: { config: { base: 'main' }, finished: '2026-03-10T12:42:00Z' } })); // a1, a4 and a2 before it
+  const c1 = at('run-1-c1.state.json', 'run-1-c1', { created: '2026-03-10T12:43:00Z' }); // interrupted: no end
+  const c2 = at('run-1-c2.state.json', 'run-1-c2', { created: '2026-03-10T13:30:00Z', finished: '2026-03-10T13:50:00Z' });
+  ok(w.record());
+  for (const s of [c1, c2]) ok(main(['record', '--state', s, '--counters', w.counters, '--ledger', w.ledger, '--projects', w.projects, '--now', '2026-03-10T14:00:00Z'], w.deps));
+  const idsOf = (run) => {
+    const rows = w.rows().filter((r) => r.run === run);
+    return [...new Set([...rows.flatMap((r) => r.agents), ...rows[0].runAgents].map((a) => a.id ?? a.description))].sort();
+  };
+  assert.deepEqual(idsOf('run-1'), ['a1', 'a2', 'a4']);
+  assert.deepEqual(idsOf('run-1-c1'), ['a3', 'fix #2'], 'from the end of run-1 to the start of -c2');
+  assert.deepEqual(idsOf('run-1-c2'), ['a6']);
 });
 
 test('a missing transcript or agent id leaves that sum null with its reason; nothing is estimated', (t) => {

@@ -243,7 +243,7 @@ test('review and merge are recorded only in their stages', (t) => {
 test('the profile is written once; a rewrite, an unknown field and a bad value are refused', (t) => {
   const r = run(t);
   assert.deepEqual(r.ok('resume').profile, {
-    review: 'full', fixRounds: 2, recheck: true, onUnfixed: 'stuck', expand: 'agent', integrate: 'aggregate-pr', ci: 'read', simplify: true,
+    review: 'sensitive', fixRounds: 2, recheck: true, onUnfixed: 'stuck', expand: 'agent', integrate: 'aggregate-pr', ci: 'read', simplify: true,
   });
   const out = r.ok('profile', '--review', 'minimal', '--fixRounds', '1', '--recheck', 'false');
   assert.deepEqual(out.profile, {
@@ -312,8 +312,9 @@ test('a profile cannot carry confirmations or budget limits', (t) => {
   assert.equal(existsSync(r.path), false);
 });
 
-test('review minimal: a minimal review passes; no review still blocks; the default needs a prove-it review', (t) => {
+test('review minimal: a minimal review passes; no review still blocks; review full needs a prove-it review', (t) => {
   const strict = run(t);
+  strict.ok('profile', '--review', 'full');
   at(strict, '#1', 'in-review');
   strict.ok('review', '#1', '--mode', 'initial', '--verdict', 'pass', '--kind', 'minimal');
   strict.refused(/needs a prove-it review \(profile review: full\), or a minimal review of a ticket whose review tier is light; the latest is a minimal review$/m, 'stage', 'queued', '#1');
@@ -328,6 +329,7 @@ test('review minimal: a minimal review passes; no review still blocks; the defau
 
 test('#139: under review: full a minimal review recorded with tier light lets the ticket queue; one of another tier does not', (t) => {
   const light = run(t);
+  light.ok('profile', '--review', 'full');
   at(light, '#1', 'in-review');
   const out = light.ok('review', '#1', '--mode', 'initial', '--verdict', 'pass', '--kind', 'minimal', '--tier', 'light');
   assert.deepEqual(out.tickets['#1'].reviews.map((x) => [x.kind, x.tier, x.verdict]), [['minimal', 'light', 'pass']]);
@@ -335,6 +337,7 @@ test('#139: under review: full a minimal review recorded with tier light lets th
 
   for (const tier of ['standard', 'full']) {
     const r = run(t);
+    r.ok('profile', '--review', 'full');
     at(r, '#1', 'in-review');
     r.ok('review', '#1', '--mode', 'initial', '--verdict', 'pass', '--kind', 'minimal', '--tier', tier);
     r.refused(new RegExp(`or a minimal review of a ticket whose review tier is light; the latest is a minimal review \\(review tier ${tier}\\)`), 'stage', 'queued', '#1');
@@ -347,6 +350,43 @@ test('#139: under review: full a minimal review recorded with tier light lets th
   at(none, '#1', 'in-review');
   assert.equal(none.ok('review', '#1', '--mode', 'initial', '--verdict', 'pass').tickets['#1'].reviews[0].tier, null);
   assert.equal(none.cmd('review', '#1', '--mode', 'initial', '--verdict', 'pass', '--tier', 'huge').code, 2);
+});
+
+test('review sensitive (the default): a minimal review lets a ticket queue unless its change is on a sensitive path or its tier is not known', (t) => {
+  const review = (...flags) => {
+    const r = run(t);
+    at(r, '#1', 'in-review');
+    r.ok('review', '#1', '--mode', 'initial', '--verdict', 'pass', ...flags);
+    return r;
+  };
+  for (const flags of [
+    ['--kind', 'minimal', '--tier', 'light', '--tier-reason', 'few-lines'],
+    ['--kind', 'minimal', '--tier', 'standard', '--tier-reason', 'default'],
+    ['--kind', 'minimal', '--tier', 'full', '--tier-reason', 'over-lines'],
+    ['--kind', 'full', '--tier', 'full', '--tier-reason', 'sensitive'],
+    ['--kind', 'full'],
+  ])
+    review(...flags).ok('stage', 'queued', '#1');
+  for (const flags of [
+    ['--kind', 'minimal', '--tier', 'full', '--tier-reason', 'sensitive', '--tier-reason', 'over-lines'],
+    ['--kind', 'minimal', '--tier', 'full'],
+    ['--kind', 'minimal'],
+  ])
+    review(...flags).refused(/needs a prove-it review \(profile review: sensitive\), or a minimal review of a ticket with a recorded review tier and no sensitive path; the latest is a minimal review/, 'stage', 'queued', '#1');
+});
+
+test('a state from before sensitive was the default keeps review: full; the file is not changed by that', (t) => {
+  const r = run(t);
+  const { reviewDefault, ...old } = r.state();
+  assert.equal(reviewDefault, 'sensitive');
+  writeFileSync(r.path, JSON.stringify(old));
+  assert.equal(r.ok('resume').profile.review, 'full');
+  at(r, '#1', 'in-review');
+  r.ok('review', '#1', '--mode', 'initial', '--verdict', 'pass', '--kind', 'minimal', '--tier', 'standard', '--tier-reason', 'default');
+  r.refused(/profile review: full/, 'stage', 'queued', '#1');
+  assert.equal('reviewDefault' in r.state(), false, 'a filled-in default stays out of the file');
+  writeFileSync(r.path, JSON.stringify({ ...old, reviewDefault: 'none' }));
+  assert.equal(r.cmd('show').code, 1);
 });
 
 test('#142: review records the observations and pre-existing counts; without them both are 0', (t) => {
@@ -1110,6 +1150,18 @@ test('usage: start once, waiting time, hook spawn count, counters and hours', (t
   assert.deepEqual([out.usage.fullVerifications, out.usage.compactions, out.usage.sleepTask, out.usage.tokens], [1, 2, 'b1', null]);
   assert.equal(r.ok('usage', '--sleep-task', 'none').usage.sleepTask, null);
   assert.equal(r.cmd('usage', '--add', 'reviewRounds=1').code, 2, 'counters the script keeps are not added by hand');
+});
+
+test('usage: a continuation run takes the spawn count of the ledger it shares; its own counters file wins', (t) => {
+  const r = run(t);
+  const ledger = join(r.dir, 'base.md');
+  writeFileSync(join(r.dir, 'base.counters.json'), JSON.stringify({ spawns: 270, agents: [] }));
+  assert.equal(r.ok('usage', '--started', '2026-03-10T10:00:00Z').usage.spawns, 0, 'no ledger configured: not guessed');
+  writeFileSync(r.path, JSON.stringify({ ...r.state(), tick: { config: { ledger } } }));
+  const { usage } = r.ok('usage', '--wait', '1');
+  assert.deepEqual([usage.spawns, usage.spawnsSource], [270, 'counters']);
+  writeFileSync(join(r.dir, 'run-1.counters.json'), JSON.stringify({ spawns: 3, agents: [] }));
+  assert.equal(r.ok('usage', '--wait', '1').usage.spawns, 3);
 });
 
 test('progress records the snapshot and rounds, then a stop, after which no dispatch point is recorded', (t) => {
