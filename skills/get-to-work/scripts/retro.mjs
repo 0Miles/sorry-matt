@@ -19,7 +19,11 @@
 //         runs, are kept as they are. The file is replaced through a temporary file and a rename.
 //         Where its inputs come from:
 //           tickets, stages, reviews, counts   the state (state.mjs header), required
-//           spawns                             the counters `log` (hooks/budget.mjs); a missing file: no agents
+//           spawns                             the counters `log` (hooks/budget.mjs); a missing file: no agents. The hook
+//                                              keeps one log per ledger, which a continuation run (`<run>-c<n>`)
+//                                              shares with the run it continues: each run takes the spawns from the
+//                                              end of the one before it to its own end (`segmentOf`), so that no
+//                                              spawn is on the rows of two of them
 //           transcripts                        the ledger's first `session: <id>` line names the host session;
 //                                              `<projects>/<slug>/<session>.jsonl` is the host's transcript and
 //                                              `<projects>/<slug>/<session>/subagents/agent-<id>.jsonl` each agent's,
@@ -83,9 +87,10 @@
 //                             the four token fields; agents with no tokens are counted in `unknownAgents`, not
 //                             estimated. A run's `runAgents` count once in each group that has a row of the run.
 //                             In every sum (a group's `tokensByStage` and `unknownAgents`, a tier's `reviewTokens`) an
-//                             agent of a run counts once, however many of the run's rows list it (#173): the key is
-//                             the run and the agent's `id`, or for an agent without one the run, its `description`
-//                             and its `at`. Under `--by tier` or `--by model` an agent listed on rows of different
+//                             agent counts once, however many rows list it (#173): the key is the agent's `id`,
+//                             whatever the run (rows recorded before each continuation run took only its own
+//                             spawns list the earlier runs' agents again), or for an agent without one the run, its
+//                             `description` and its `at`. Under `--by tier` or `--by model` an agent listed on rows of different
 //                             groups still counts once in each of them, as `runAgents` do, and so does one on rows of
 //                             different tiers in `byTier`
 //           reviewToImplement review total over implement + fix total; null when the latter is 0
@@ -127,7 +132,7 @@
 // 2 bad arguments.
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { UsageError, failure, parseJson, run, runIfEntry } from './cli.mjs';
 import { SESSION } from './gates.mjs';
@@ -414,6 +419,24 @@ function ciRepo(config, stateDir, deps) {
   }
 }
 
+/**
+ * The part of the ledger's spawn log that is this run's: { from, to } in milliseconds, null for no bound. The runs
+ * that share a ledger are `<run>`, `<run>-c1`, `<run>-c2`, … beside each other; one ends, and the next begins, at its
+ * `tick.finished`, or without one (an interrupted run) when the next one's state was created.
+ */
+export function segmentOf(statePath, state) {
+  const m = /^(.*?)(?:-c(\d+))?\.state\.json$/i.exec(basename(statePath));
+  if (!m) return { from: null, to: null };
+  const n = Number(m[2] ?? 0);
+  const sibling = (k) => {
+    const file = join(dirname(statePath), `${m[1]}${k ? `-c${k}` : ''}.state.json`);
+    return k >= 0 && existsSync(file) ? readJson(file, 'state') : null;
+  };
+  const [before, after] = [sibling(n - 1), sibling(n + 1)];
+  const between = (a, b) => Date.parse(a.tick?.finished ?? b.created);
+  return { from: before ? between(before, state) : null, to: after ? between(state, after) : null };
+}
+
 export function record(flags, deps) {
   for (const k of ['state', 'counters', 'ledger']) if (!flags[k]) throw new UsageError(`record needs --${k} <path>`);
   const statePath = resolve(flags.state);
@@ -425,7 +448,11 @@ export function record(flags, deps) {
   else {
     const counters = readJson(flags.counters, 'counters');
     if (!Array.isArray(counters?.log)) logReason = `the counters file ${flags.counters} has no spawn log`;
-    else log = counters.log.filter((e) => e && typeof e === 'object');
+    else {
+      const { from, to } = segmentOf(statePath, state);
+      const mine = (at) => (from === null || !(at < from)) && (to === null || !(at >= to)); // no time: kept
+      log = counters.log.filter((e) => e && typeof e === 'object' && mine(Date.parse(e.at)));
+    }
   }
   let session = null;
   let ledgerReason = null;
@@ -561,8 +588,8 @@ function lookups(deps, repoDir) {
   };
 }
 
-/** Who an agent of a run is, across the rows that list it (#173): its id, else its description and spawn time. */
-const agentKey = (run, a) => JSON.stringify(typeof a.id === 'string' && a.id ? [run, a.id] : [run, null, a.description ?? null, a.at ?? null]);
+/** Who an agent is, across the rows that list it (#173): its id, in any run; else its run, description and spawn time. */
+const agentKey = (run, a) => JSON.stringify(typeof a.id === 'string' && a.id ? [a.id] : [run, a.description ?? null, a.at ?? null]);
 /** Whether `a` of `run` is new to `seen`; it is in `seen` afterwards. */
 const firstTime = (seen, run, a) => {
   const k = agentKey(run, a);

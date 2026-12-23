@@ -108,6 +108,52 @@ test('#153: simplify: false sends no simplify agent and lists no skipped line', 
   assert.equal(h.actions(w2).find((x) => x.step === 'wrap-up').meta, undefined);
 });
 
+// ---- the retro record: an exec of the finish, not a step the host has to remember -----------------------------------
+
+test('the finish records the run in the retro file before the wrap-up; a failure or a gap stops nothing and is in the wrap-up', (t) => {
+  const seen = [];
+  for (const [retro, meta, says] of [
+    [{ code: 0, out: JSON.stringify({ gaps: [] }) }, undefined, null],
+    [{ code: 0, out: JSON.stringify({ gaps: ['no transcript for agent a1'] }) }, { exit: 0, gaps: ['no transcript for agent a1'] }, /could not read \(no transcript for agent a1\)/],
+    [{ code: 1, out: '' }, { exit: 1, gaps: [] }, /was not written \(retro\.mjs exited 1\)/],
+  ]) {
+    const h = world(t);
+    h.retro = (args) => {
+      seen.push(args);
+      return retro;
+    };
+    assert.equal(h.untilDone().then, 'done');
+    const steps = distinct(h.log).map((a) => a.step);
+    assert.equal(steps.filter((s) => s === 'retro').length, 1);
+    assert.ok(steps.indexOf('gate') < steps.indexOf('retro') && steps.indexOf('retro') < steps.indexOf('wrap-up'), steps.join(' '));
+    const wrap = h.log.find((a) => a.step === 'wrap-up');
+    assert.deepEqual(wrap.meta?.retro, meta);
+    if (says) assert.match(wrap.do, says);
+    else assert.doesNotMatch(wrap.do, /retro/);
+    assert.deepEqual(seen.at(-1), ['record', '--state', h.path, '--counters', join(h.dir, 'runs', 'r1.counters.json'), '--ledger', join(h.dir, 'runs', 'r1.md')]);
+  }
+});
+
+test('a continuation run counts its spawns, and records its retro rows, with the counters of the ledger it shares', (t) => {
+  const h = world(t);
+  const ledger = write(join(h.dir, 'runs', 'base.md'), 'budget: spawns 500\n') ?? join(h.dir, 'runs', 'base.md');
+  const counters = join(h.dir, 'runs', 'base.counters.json');
+  write(counters, JSON.stringify({ spawns: 41, agents: [] }));
+  const s = h.state();
+  s.tick.config.ledger = ledger;
+  writeFileSync(h.path, JSON.stringify(s));
+  let args;
+  h.retro = (a) => {
+    args = a;
+    return { code: 0, out: '{"gaps":[]}' };
+  };
+  assert.equal(h.untilDone().then, 'done');
+  assert.equal(h.state().usage.spawns, 41);
+  const plan = distinct(h.log).find((a) => a.argv?.some((x) => /progress/.test(x)));
+  assert.ok(plan, 'a dispatch point ran the budget check');
+  assert.deepEqual(args.slice(3), ['--counters', counters, '--ledger', ledger]);
+});
+
 // ---- #139: tick judges the review tier first, then picks the review -------------------------------------------------
 
 /** The tier judgements tick handed out for `id`, each once. */
@@ -173,6 +219,39 @@ test('#139: under review: minimal every ticket gets the minimal review, whatever
     assert.deepEqual(reviewsOf(h, id).map((a) => a.meta.kind), ['minimal'], id);
     assert.deepEqual(recorded(h, id), [['minimal', null, 'initial', 'pass']], id);
   }
+});
+
+test('review: sensitive (the default): only a change on a sensitive path gets the prove-it review; the tier and its reasons are recorded', (t) => {
+  const h = world(t, { profile: { review: 'sensitive' } });
+  h.change['#1'] = { path: '.github/workflows/ci.yml', lines: 2 };
+  assert.equal(h.untilDone().then, 'done');
+  assert.deepEqual(recorded(h, '#1'), [['full', 'full', 'initial', 'pass']]);
+  assert.deepEqual(recorded(h, '#2'), [['minimal', 'standard', 'initial', 'pass']]);
+
+  const big = world(t, { profile: { review: 'sensitive' } });
+  big.change['#1'] = { lines: 450 }; // full for its size alone
+  assert.equal(big.untilDone().then, 'done');
+  assert.deepEqual(recorded(big, '#1'), [['minimal', 'full', 'initial', 'pass']]);
+  assert.deepEqual(big.state().tickets['#1'].reviews[0].tierReasons, ['over-lines']);
+});
+
+test('a minimal recheck is told the previous findings and what still blocks; only the last one lets a coincidence go', (t) => {
+  const h = world(t, { profile: { review: 'sensitive' } });
+  const briefs = [];
+  h.policy.review = (a) => {
+    if (a.tickets[0] !== '#1') return 'pass';
+    briefs.push(readFileSync(briefOf(a), 'utf8'));
+    return briefs.length < 3 ? { outcome: 'fix', findings: `F${briefs.length}` } : 'pass';
+  };
+  assert.equal(h.untilDone().then, 'done');
+  assert.equal(briefs.length, 3);
+  const [initial, first, last] = briefs;
+  assert.doesNotMatch(initial, /recheck/);
+  assert.ok(first.includes('This is a recheck. ') && first.includes('1-1.report.md'), first);
+  assert.ok(last.includes('and the last one: no fix round is left') && last.includes('1-2.report.md'), last);
+  for (const b of [first, last]) assert.match(b, /only when the commits since that review introduced it/);
+  assert.doesNotMatch(first, /coincidence/);
+  assert.match(last, /only a coincidence reaches .* is not a finding, unless a criterion names that situation/);
 });
 
 // ---- #139 × #142 × #143: the review tier picks the review; the counts and the assignment record go with it -------------

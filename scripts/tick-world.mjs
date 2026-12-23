@@ -225,7 +225,8 @@ export function world(t, { profile = null, tracker = 'github', check = 'node -e 
   h.S('init', '--run', 'r1', ...(ticketPr ? ['--tracker', 'github'] : []));
   h.S('add', ...h.ids, '--line', h.line);
   if (!ticketPr) h.S('line', h.line, '--tip', tip);
-  if (profile) h.S('profile', ...Object.entries(profile).flatMap(([k, v]) => [`--${k}`, String(v)]));
+  // the replays play the prove-it path unless they ask for another: the default (sensitive) has its own tests
+  h.S('profile', ...Object.entries({ review: 'full', ...profile }).flatMap(([k, v]) => [`--${k}`, String(v)]));
   write(join(W, 'files', `${numOf(ID1)}.txt`), 'a.txt\n');
   write(join(W, 'files', `${numOf(ID2)}.txt`), 'b.txt\n');
   for (const id of extra) write(join(W, 'files', `${numOf(id)}.txt`), `x${numOf(id)}.txt\n`);
@@ -406,6 +407,8 @@ export function world(t, { profile = null, tracker = 'github', check = 'node -e 
         // #197, #221: run for real on the repo, the network canned (h.ghCi: the runs from h.ci per SHA)
         r = mod().main(rest, { read: (p) => readFileSync(p, 'utf8'), git: ciGit, gh: h.ghCi, cwd: a.cwd ?? h.repo });
       } else if (script === 'frontier.mjs') r = { code: 0, out: JSON.stringify(h.frontier(rest)) };
+      // the wrap-up's record reads the user's transcripts: canned, unless the test gives h.retro
+      else if (script === 'retro.mjs') r = h.retro ? h.retro(rest) : { code: 0, out: JSON.stringify({ gaps: [] }) };
       else if (script === 'acceptance.mjs') r = { code: 0, out: JSON.stringify(h.accept(rest)) };
       else throw new Error(`no stand-in for ${script}`);
       ({ code, out } = r);

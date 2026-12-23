@@ -11,7 +11,7 @@
 // Usage (every command takes the state file first; `--now <UTC>` fixes the clock on the commands that write)
 //   node state.mjs init     <state> --run <run> [--tracker github|local]
 //   node state.mjs import   <state> --from <seed.json> [--ledger <ledger.md>]
-//   node state.mjs profile  <state> [--review full|minimal] [--fixRounds 0|1|2] [--recheck true|false]
+//   node state.mjs profile  <state> [--review sensitive|full|minimal] [--fixRounds 0|1|2] [--recheck true|false]
 //                           [--onUnfixed stuck|file-issue] [--expand agent|skip]
 //                           [--integrate aggregate-pr|direct|ticket-pr] [--ci read|skip] [--simplify true|false]
 //   node state.mjs show     <state>
@@ -59,6 +59,9 @@
 //                                                          // an older one may hold observations (#244, retired by
 //                                                          // #261): read and ignored
 //                                                          // written once (see Profile); null: the defaults
+//     "reviewDefault": "sensitive" | "full",              // the `review` a null profile stands for: sensitive in a
+//                                                          // file made since the default changed; missing in an
+//                                                          // older file: full, which its run started under
 //     "lines": { "<integration branch>": {
 //         "lines": ["<frontier.mjs line>"],                // the lines joined into this branch at the freeze
 //         "tip": "<sha>" | null,                           // set by `line --tip` and by every `merge`
@@ -152,8 +155,9 @@
 //   stuck, awaiting-ruling → nothing
 // and these guards hold on top, each refused with what is missing (the profile's defaults shown; see Profile):
 //   - implementing from candidate needs the acceptance snapshot's sha256 (`set --snapshot`);
-//   - queued needs a `pass` from a prove-it review (or a minimal review recorded with review tier light) as the latest review
-//     recorded since the ticket last entered in-review; fixing needs a `fix` there, and at most two fix rounds per ticket (a third is refused: mark it
+//   - queued needs a `pass` as the latest review: a prove-it review's when the ticket's change is on a sensitive path or
+//     its review tier is not recorded, a minimal or a prove-it review's otherwise (see Profile, review); it is one recorded
+//     since the ticket last entered in-review; fixing needs a `fix` there, and at most two fix rounds per ticket (a third is refused: mark it
 //     stuck); fixing from awaiting-ci (#196) needs no review verdict — the PR head's red CI is the reason — but
 //     still counts a fix round and stays under the cap;
 //   - awaiting-ci and awaiting-merge are the ticket-pr merge path: entering either needs profile integrate: ticket-pr;
@@ -169,10 +173,16 @@
 // any ticket has left candidate or has a review: the defaults it moved under hold for the rest of the run. Fields
 // not given, and every field while nothing is written, take the defaults, which are the strict flow above. A
 // relaxed field changes what the guards accept, never what evidence they need:
-//   review     full (default: prove-it) | minimal (a single reviewer reporting blocking findings only). Under full,
-//              queued needs the passing review to be `--kind full`, or `--kind minimal --tier light` (#139: a ticket
-//              whose review tier is light gets the minimal review); under minimal either kind counts. A review is
-//              needed either way.
+//   review     sensitive (default) | full | minimal: which tickets get the prove-it review (`--kind full`); the others
+//              get the minimal one (a single reviewer reporting blocking findings only). queued takes a minimal
+//              review only where the field allows it, and a prove-it review always (`minimalReviewAllowed`):
+//                sensitive  the ticket's recorded review tier is light or standard, or full for its size alone: its
+//                           recorded `--tier-reason`s do not have `sensitive`. A full tier with no reasons
+//                           recorded, and no tier at all, need the prove-it review
+//                full       the recorded review tier is light (#139)
+//                minimal    every ticket
+//              A review is needed in every case. A state from before sensitive was the default (no `reviewDefault`)
+//              keeps full as its default.
 //   fixRounds  2 (default) | 1 | 0: the most fix rounds per ticket; fixing beyond it is refused.
 //   recheck    true (default) | false: after a fix round, no re-review. fixing → queued is then allowed, but only
 //              with the implementer's per-finding report for that round (`report`), naming every finding id of the
@@ -293,8 +303,11 @@
 //   local     Appends a per-SHA local verification record. Refused when the SHA already has one on that branch:
 //             reuse it.
 //   usage     Updates field-9 usage. `--started` sets the start once. `--wait` adds waiting seconds. The spawn count
-//             is read from `<run>.counters.json` next to the state file when it exists (written by the budget
-//             hook; read only), else taken from `--spawns`. `--add` adds to `fullVerifications` or `compactions`.
+//             is read from the budget hook's counters file (read only) when there is one, else taken from
+//             `--spawns`. The hook names that file after the ledger, so it is `<run>.counters.json` next to the
+//             state, or for a continuation run (`<run>-c<n>`, which keeps the ledger of the run it continues) the
+//             one next to the ledger the state's tick configuration names (`countersFiles`). It counts every spawn
+//             under that ledger, the earlier runs' included, as the `budget: spawns` limit does. `--add` adds to `fullVerifications` or `compactions`.
 //             Output: { "format", "command": "usage", "revision", "usage",
 //                       "progressUsage": { "rounds", "spawns", "hours" } }   // for a `deadline.mjs progress` plan;
 //                                                         // hours: now − started − waiting, null before a start
@@ -353,7 +366,7 @@ const EDGES = {
 };
 const TIMEOUT_STAGES = ['implementing', 'fixing', 'expanding', 'in-review'];
 export const PROFILE_DEFAULTS = Object.freeze({
-  review: 'full',
+  review: 'sensitive',
   fixRounds: 2,
   recheck: true,
   onUnfixed: 'stuck',
@@ -363,7 +376,7 @@ export const PROFILE_DEFAULTS = Object.freeze({
   simplify: true,
 });
 const PROFILE_VALUES = {
-  review: ['full', 'minimal'],
+  review: ['sensitive', 'full', 'minimal'],
   fixRounds: [0, 1, 2],
   recheck: [true, false],
   onUnfixed: ['stuck', 'file-issue'],
@@ -382,7 +395,7 @@ export const TRACKERS = CLI_TRACKERS;
  */
 export const integrateDefault = (tracker) => (tracker === 'github' ? 'ticket-pr' : PROFILE_DEFAULTS.integrate);
 export const profileOf = (state) => {
-  const p = { ...PROFILE_DEFAULTS, integrate: integrateDefault(state.tracker), ...(state.profile ?? {}) };
+  const p = { ...PROFILE_DEFAULTS, review: state.reviewDefault ?? PROFILE_DEFAULTS.review, integrate: integrateDefault(state.tracker), ...(state.profile ?? {}) };
   for (const k of RETIRED_PROFILE) delete p[k];
   return p;
 };
@@ -443,7 +456,7 @@ function count(text, where) {
  * check() takes its absence as such. Dropping a key here makes every older state fail load (1): a sensitive path.
  */
 const OLDER_FILE_DEFAULTS = Object.freeze({
-  state: { tracker: null, profile: null },
+  state: { tracker: null, profile: null, reviewDefault: 'full' },
   line: { assignment: null },
   ticket: { leftForHuman: null, pr: null, prBase: null, stackParent: null, waitingOn: [] },
   timeoutReassignments: { 'in-review': 0 },
@@ -528,6 +541,7 @@ const newState = (run, now, tracker = null) => ({
   revision: 0,
   imported: null,
   profile: null,
+  reviewDefault: PROFILE_DEFAULTS.review,
   lines: {},
   tickets: {},
   usage: newUsage(),
@@ -595,6 +609,7 @@ function check(state, bad) {
   need(state.tracker === null || TRACKERS.includes(state.tracker), 'tracker', `is not one of ${TRACKERS.join(', ')} or null`);
   const why = profileProblem(state.profile);
   need(why === null, 'profile', why);
+  need(PROFILE_VALUES.review.includes(state.reviewDefault), 'reviewDefault', `is not one of ${PROFILE_VALUES.review.join(', ')}`);
   need(isObject(state.lines) && isObject(state.tickets) && isObject(state.usage), 'lines/tickets/usage', 'are not objects');
   for (const [name, l] of Object.entries(state.lines)) {
     const w = `lines.${name}`;
@@ -729,12 +744,24 @@ function unfixedGate(id, t, profile, what) {
   return null;
 }
 
+/**
+ * Whether a minimal review is enough for a ticket under the profile's `review`, by its review tier and tier.mjs's
+ * reasons for it (null when not recorded): tick.mjs picks the review with it, and queued is guarded with it.
+ */
+export function minimalReviewAllowed(review, tier, reasons) {
+  if (review === 'minimal' || tier === 'light') return true;
+  if (review !== 'sensitive') return false;
+  return tier === 'standard' || (tier === 'full' && Array.isArray(reasons) && reasons.length > 0 && !reasons.includes('sensitive'));
+}
+
 /** Why a ticket may not enter queued from in-review, or null. */
 function queueFromReview(id, t, profile) {
   const r = currentReview(t);
   if (!r) return `${id}: queued needs a review recorded since it entered in-review; there is none (record it with review)`;
-  if (profile.review === 'full' && r.kind !== 'full' && r.tier !== 'light')
-    return `${id}: queued needs a prove-it review (profile review: full), or a minimal review of a ticket whose review tier is light; the latest is a ${r.kind === 'full' ? 'prove-it' : r.kind} review${r.tier ? ` (review tier ${r.tier})` : ''}`;
+  if (r.kind !== 'full' && !minimalReviewAllowed(profile.review, r.tier, r.tierReasons ?? null)) {
+    const enough = profile.review === 'full' ? 'whose review tier is light' : 'with a recorded review tier and no sensitive path';
+    return `${id}: queued needs a prove-it review (profile review: ${profile.review}), or a minimal review of a ticket ${enough}; the latest is a ${r.kind} review${r.tier ? ` (review tier ${r.tier})` : ''}`;
+  }
   if (r.verdict === 'pass') return null;
   if (r.verdict !== 'fix') return `${id}: queued needs the latest review verdict to be pass; it is ${r.verdict} (${r.mode})`;
   if (profile.onUnfixed !== 'file-issue') return `${id}: queued needs the latest review verdict to be pass; it is fix (${r.mode})`;
@@ -1026,10 +1053,27 @@ const view = (state, ids) => Object.fromEntries(ids.map((id) => [id, state.ticke
 const hoursAt = (usage, nowMs) =>
   usage.started === null ? null : Math.max(0, (nowMs - Date.parse(usage.started)) / 1000 - usage.waitingSeconds) / 3600;
 
-// The budget hook's spawn count next to the state, or null when there is none.
-function hookSpawns(path, read) {
-  if (!/\.state\.json$/i.test(path)) return null;
-  const counters = path.replace(/\.state\.json$/i, '.counters.json');
+/**
+ * Where the budget hook's counters file of a run may be, the first that exists being it: beside the state, or beside
+ * the ledger. The hook names it after the ledger (hooks/budget.mjs countersPath), and a continuation run's state
+ * (`<run>-c<n>.state.json`) has a name of its own while its ledger is still `<run>.md`.
+ */
+export function countersFiles(path, ledger = null) {
+  return [
+    ...(/\.state\.json$/i.test(path) ? [path.replace(/\.state\.json$/i, '.counters.json')] : []),
+    ...(isText(ledger) && /\.md$/i.test(ledger) ? [resolve(ledger.replace(/\.md$/i, '.counters.json'))] : []),
+  ];
+}
+
+// The budget hook's spawn count of the run's ledger, or null when there is none.
+function hookSpawns(path, ledger, read) {
+  for (const counters of countersFiles(path, ledger)) {
+    const n = spawnsIn(counters, read);
+    if (n !== null) return n;
+  }
+  return null;
+}
+function spawnsIn(counters, read) {
   let text;
   try {
     text = read(counters);
@@ -1106,7 +1150,7 @@ function importLedger(path, rest, flags, ctx) {
       records += 1;
     }
   }
-  const spawns = hookSpawns(path, ctx.read);
+  const spawns = hookSpawns(path, flags.ledger, ctx.read);
   if (spawns !== null) Object.assign(state.usage, { spawns, spawnsSource: 'counters' });
   check(state, (where, what, kind) => {
     // a well-formed seed whose ticket-pr profile its tracker does not allow is refused (3), not bad input
@@ -1553,9 +1597,9 @@ function usage(path, rest, flags, ctx) {
   });
   const tokens = flags.tokens === undefined ? undefined : flags.tokens === 'unknown' ? null : count(flags.tokens, '--tokens');
   if (flags['sleep-task'] !== undefined && !isText(flags['sleep-task'])) throw new UsageError('--sleep-task: a task id or none');
-  const spawns = hookSpawns(path, ctx.read);
   return update(path, ctx.now, (state) => {
     const u = state.usage;
+    const spawns = hookSpawns(path, state.tick?.config?.ledger, ctx.read);
     if (flags.started !== undefined) {
       if (u.started !== null && u.started !== flags.started) throw new Refusal(`usage: the start is already ${u.started}; it is set once`);
       u.started = flags.started;

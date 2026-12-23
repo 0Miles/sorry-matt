@@ -32,8 +32,15 @@ Re-run the scenario the finding's `evidence` records, then answer both, each wit
 1. What is the observable result of that scenario now? It matches the after-fix result `fix` describes → **closed**;
    otherwise **open**.
 2. Among the changed lines of the fix diff, is there a defect that meets `acceptance`, `regression`, `red` or
-   `safety`? If so, rule it by the three gates, with the second gate's fixed point replaced by the previous head. A
-   confirmed one is a new finding of this round, with the `rule` it meets, that rule's quote and a fix direction.
+   `safety`? If so, rule it by the three gates, with the second gate's fixed point replaced by the previous head:
+   run the same scenario at the previous head too, and when it fails there as well this round's fix did not cause it — put
+   it under `noticed`. A confirmed one is a new finding of this round, with the `rule` it meets, that rule's quote, a fix
+   direction, the result at each of the two heads, and its `reach`:
+   - `ordinary`: normal use gets there, or a criterion or the ticket text names the scenario, or a single unusual input or
+     failure triggers it.
+   - `coincidence`: it takes two or more unrelated conditions, each uncommon, at the same moment (the wall clock jumps just
+     as a lock changes hands; a request fails while in flight and the user has just switched to another page). Say which.
+     When unsure, write `ordinary`.
    **A recheck does not use `unpinned`:** make no new mutants on the fix diff, and "the fix's lines are not pinned by a
    test" is not a new finding. Every fix round adds new lines; demanding that each round's lines be pinned by
    mutation again means the fixing never ends.
@@ -44,9 +51,10 @@ fix's lines are pinned by tests go on the `noticed` line, one line each; prove-i
 ## 3. Report
 
 At most four lines per finding: closed or open with its `file:line` evidence; the answer to the second question
-(`none`, or the new finding with `rule`, evidence and fix direction). The last line of the report is `noticed`, or
+(`none`, or the new finding with `rule`, `reach`, the evidence at both heads and fix direction). The last line of the report is `noticed`, or
 `noticed: none`. Reasoning and probe output stay in files under the notes directory, and the report gives their paths.
 
 Done when: every finding of the batch is closed or open, with `file:line` evidence from re-running its scenario; every
-new finding sits on a changed line of the fix diff and names the `rule` it meets, never `unpinned`; nothing outside the
+new finding sits on a changed line of the fix diff, does not fail at the previous head, and names its `reach` and the
+`rule` it meets, never `unpinned`; nothing outside the
 notes directory was changed.

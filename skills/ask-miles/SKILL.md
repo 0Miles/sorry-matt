@@ -18,9 +18,11 @@ branch is the next step for the user to run.
   parallel according to the tracker configuration — on GitHub one PR per ticket, merged once reviewed and green on
   CI; under Local Markdown one integration branch per line — until the initial ticket set is complete or explicitly
   stuck.
-- **Delegate existing grilling, planning, and implementation end to end, with controlled scope, convergent
-  requirements, and reliable acceptance checks** → `/have-it-all-done`. After clearing its risk gate, it runs
+- **Delegate existing grilling, planning, and implementation end to end while you are away, with many tickets that can
+  run in parallel, convergent requirements, and reliable acceptance checks** → `/have-it-all-done`. After clearing its risk gate, it runs
   take-this → get-to-work autonomously and asks you what needs your ruling only at a single ruling point.
+- **Few tickets, tickets that form one chain, or you will be there to decide as it goes** → none of these skills: plan in
+  the agent's built-in plan mode and implement once the plan is approved.
 - **Order tracker tickets and local work that are scattered all over** → `/issue-chain`. Use the configured
   tracker to build a linear work chain and identify exactly one next action; read-only throughout.
 - **Review an incoming GitHub PR** → `/review-pr <PR>`. Review the changes in the PR and publish suggestions and
@@ -42,6 +44,6 @@ branch is the next step for the user to run.
 - **The situation calls for triage, bug diagnosis, wayfinder, or prototyping** → `/ask-matt`; it is the router
   for matt skills.
 
-Done when: exactly one skill, the best fit for the situation, is recommended, the matching branch is explained,
+Done when: exactly one skill (or the built-in plan mode), the best fit for the situation, is recommended, the matching branch is explained,
 and the response includes an invocation the user can copy directly. When the information is insufficient to choose
 uniquely, name the gap and ask the user to fill the single smallest one; after the ruling, return a single route.

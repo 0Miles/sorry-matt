@@ -13,7 +13,7 @@ grill them
 | `grill-them` | Run an autonomous iterative interview between two agents to refine a plan or design |
 | `take-this` | Carry completed grilling into an executable spec and ticket set for a new task |
 | `get-to-work` | Clear a prepared ticket set as a per-ticket pipeline: ready tickets whose files do not overlap are implemented at once, each one reviewed and integrated as soon as it is done: on GitHub every ticket is its own PR (stacked with `gh stack` on its one unmerged upstream), merged once reviewed and green on CI; under Local Markdown each line delivers one local integration branch |
-| `have-it-all-done` | Take over one complete task, carrying prior grilling through planning and implementation to something a human can merge |
+| `have-it-all-done` | For work you will not be there for, with many tickets that can run in parallel: take over one complete task, carrying prior grilling through planning and implementation to something a human can merge. For a few tickets, or work you will watch, the agent's own plan mode costs less. |
 | `issue-chain` | Build a chain from tracker and local evidence, establish blocker edges, and choose exactly one immediately executable next action |
 | `review-pr` | Review a GitHub PR and publish evidenced, directly applicable feedback to it. Use when a user asks to review a PR, post review findings to the PR, or re-review it after fixes. |
 | `prove-it` | Ticket-level independent review for the sorry-matt workflow: an evidence chain, a live run, and mutation limited to the ticket's diff, ending in a pass / fix / stuck verdict in the ticket's status record. Called by the review host agent `get-to-work` spawns at close-out; posts no PR comments. |

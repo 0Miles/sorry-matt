@@ -1,6 +1,6 @@
 ---
 name: have-it-all-done
-description: Take over one complete task, carrying prior grilling through planning and implementation to something a human can merge
+description: For work you will not be there for, with many tickets that can run in parallel, take over one complete task, carrying prior grilling through planning and implementation to something a human can merge
 disable-model-invocation: true
 ---
 
@@ -10,6 +10,11 @@ Optional argument: a task description, or an explicit pointer to prior grilling 
 
 Secure implementation authority once, then run planning and implementation autonomously, recording every decision
 answered on the user's behalf.
+
+**When it fits**: the user is away, there are many tickets, and they can run in parallel. Dispatching ticket by ticket,
+reviewing independently and keeping records have a fixed cost that only parallel, unattended work earns back; for
+anything else, planning in the agent's built-in plan mode and implementing once it is approved (the native flow) is
+cheaper.
 
 ## 0. Autonomy
 
@@ -86,7 +91,20 @@ Select exactly one task in this order:
    needs-triage ticket expanded yourself per section 0, and reserve the remaining **awaiting ruling** items for
    the final report.
 
-After selecting the task, open the risk gate exactly once. Judge each light:
+After selecting the task, **first judge whether this flow fits**. It does not when any of these holds:
+
+- There are fewer than four tickets; with none yet, estimate from the task's scope how many it will split into.
+- Fewer than two tickets can be in progress at once: blocker edges string them into one chain, or they all change the
+  same files.
+- The user said they will be there and want to decide as it goes.
+
+When it does not fit, ask one question, "switch to the native flow, or go on with this one", recommending "switch to the
+native flow", with the item that holds and its evidence; when the risk gate has a red light too, ask both in one go. On
+"switch to the native flow", stop here: change the ledger's first line to `<!-- sorry-matt:run ended -->` and give the
+user a task description they can paste straight into plan mode, with the location of the grilling result it builds on.
+When the user already wrote that they want this flow, or said they will be away, do not ask; go on with this flow.
+
+Then open the risk gate exactly once. Judge each light:
 
 - **Excessive change surface:** multiple modules, a broad refactor, data migration, deployment, or a security
   boundary.
@@ -102,7 +120,8 @@ take part in planning, `/grill-me`, `/grill-with-docs`, or `/grill-them` to clar
 large unresolved task. Continue after explicit approval; proceed directly when all are green.
 
 Done when: the tracker configuration, one task, and the grilling source are recorded; the run ledger is picked up
-or created; all three lights have a red-or-green result; if any light was red, the user's explicit approval is on
+or created; whether the flow fits is settled, and when it does not there is the user's choice or what they wrote
+beforehand; all three lights have a red-or-green result; if any light was red, the user's explicit approval is on
 record and the proposal opened at full scope.
 
 ## 2. Complete the kickoff and run the ruling point
@@ -122,7 +141,7 @@ One run opens one kickoff agent. When it stops short or reports incompletely, st
 next action instead of re-running what is already published.
 
 After the kickoff agent delivers (when tickets already exist, after step 1) and before step 3, run the single
-**ruling point** from `ASKING.md` section 4. The three items below are done before it; what they need to ask joins
+**ruling point** from `ASKING.md` section 4. The four items below are done before it; what they need to ask joins
 the ruling point's one round of questions.
 
 **Freeze trial**: follow `get-to-work`'s `SKILL.md` section 0, freeze steps 2–4, for this run's tickets — run
@@ -152,6 +171,22 @@ Record the question's outcome (branch, SHA, choice) in ledger field 2; `get-to-w
 "fix the base first", do not go on to step 3: the base's red goes on the human-work list, every ticket is awaiting
 ruling, released when the base turns green, and the run goes straight to the handoff.
 
+**Acceptance environment**: fix rounds cannot save a ticket that is stuck because something needed to verify it is
+missing, so check before the run starts. Go through each ticket's criteria, and those its expansion will add, and list
+what proving them needs that the repo does not hold: services (databases, queues), credentials, devices, operating
+systems, external accounts. Look first at what `docs/agents/environment.md` records; confirm each remaining one for real
+with one read-only command (`pg_isready`, `docker info`), never writing "present" from memory. Record the results and
+the commands in ledger field 2. For what is missing:
+
+- The agent can start it itself (a container setup the repo has, a local test server): write how into that ticket's
+  status record, and the ticket goes in as usual.
+- It cannot: list one question at the ruling point, "add <what is missing>, or have a person verify these criteria
+  before the merge", with each affected ticket and those criteria verbatim; it falls under section 2(a), so recommend the
+  latter. On the latter, first amend the criteria on the tracker — each becomes "before the merge, a person verifies with
+  <what is missing>: <the original>" — and put them on the human-work list. On "add it", no answer, or a cut by the
+  four-question limit, the ticket is awaiting ruling, released once that thing is there; do not answer this one on the
+  user's behalf, because it changes the acceptance.
+
 **Merge authority**: when this run's `integrate` is `ticket-pr` (the profile the ruling point will write; when none
 is written, the default the header of `get-to-work`'s `scripts/state.mjs` gives for the tracker), before the ruling
 point read the permission settings as `get-to-work`'s `SKILL.md` section 0, freeze step 5, says, and see whether
@@ -172,7 +207,9 @@ already existed); the ruling point ran exactly once; the freeze trial ran, with 
 and when `excluded` or `stalled` is not empty the ruling point has the "go ahead or wait" question, or the
 self-answer log has "go ahead" answered on the user's behalf, with the outcome recorded in ledger field 2; when the
 base is red, the ruling point has the question "continue, or fix the base first" and its outcome is
-recorded in ledger field 2; when `integrate` is `ticket-pr` and the permission settings do not cover both merge
+recorded in ledger field 2; everything a ticket's criteria need that the repo does not hold was confirmed with a
+command, with the results in ledger field 2, and no ticket went into step 3 with a criterion its environment cannot
+prove; when `integrate` is `ticket-pr` and the permission settings do not cover both merge
 commands, the ruling point has the merge authority question and its outcome is recorded in ledger field 5.
 
 ## 3. Clear the tickets

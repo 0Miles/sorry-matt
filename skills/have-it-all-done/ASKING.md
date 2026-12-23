@@ -193,14 +193,17 @@ points at it.
   stay open go, expansion, how tickets are integrated, whether CI is read, the simplify pass — is settled at the ruling
   point (a standalone `get-to-work` settles it at the freeze) and written once with `get-to-work`'s
   `scripts/state.mjs profile`; it cannot change afterwards. Its fields, defaults and the guards each one relaxes are in
-  that script's header. The default is the strict flow and is not asked about; write a profile only when the user asks
-  for a relaxed flow or a project exception rules a field out, and log the reason in the self-answer log. A profile
+  that script's header. The defaults are not asked about: review depth (`review`) defaults to `sensitive` — a ticket
+  that touches a sensitive path gets the prove-it review, the others the minimal one — and every other field to its strict
+  value. Write a profile only when the user asks for a looser or a stricter flow (`review: full` gives every ticket above
+  light the prove-it review) or a project exception rules a field out, and log the reason in the self-answer log. A profile
   cannot relax section 5's authority rules or catastrophic actions, nor the limits of the next point.
 - Only the user changes the run-level limits and the stage time limits (section 7, field 9). `budget: spawns` and
   `budget: rounds` scale with the ticket count:
-  - `spawns` = max(`20 × tickets + 50`, spawns used + `20 × tickets`). A ticket typically takes about 12 spawns —
-    expansion, implementation, one review host agent each for the initial review and the recheck, the two finders of a
-    standard-tier `prove-it`, up to three verifiers and one fix round's Fix Verifier, merging — and 20 per ticket
+  - `spawns` = max(`20 × tickets + 50`, spawns used + `20 × tickets`). A ticket with the prove-it review typically takes
+    about 12 spawns — expansion, implementation, one review host agent each for the initial review and the recheck,
+    `prove-it`'s two finders, up to three verifiers and one fix round's Fix Verifier, merging — and one with the minimal
+    review about 5; 20 per ticket
     leaves close to double that as a last-resort margin; the constant 50 covers planning and finishing the run; when
     planning has already used more than 50, the spawns used plus 20 per ticket keep planning from eating into the
     tickets' share.

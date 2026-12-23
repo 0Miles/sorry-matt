@@ -183,14 +183,14 @@ commands whose latest run timed out and has no result; left out when there are n
 `wrap-up`'s `meta.observations`, with the evaluation prompt as "Observations" above has it; left out when there are
 none), and the list of raw tickets
 filed during the run, asking the user to run `/triage`. The spawn breakdown is `byType` and
-`byTicket` of `scripts/spawns.mjs <ledger directory>/<run>.counters.json`, attached as they are; with no counters file,
-or a non-zero exit, say this run has no spawn breakdown and why, never an estimate. Then write each ticket of the run as
-one row of the cross-run retro record (#156):
-`scripts/retro.mjs record --state <state file> --counters <ledger directory>/<run>.counters.json --ledger <ledger file>`.
-It runs at the end of the run because Claude Code clears old transcripts from time to time: fetched later, the token
-counts may be gone. Of its output read only the exit code and `gaps` (each reason a token count is null). A non-zero exit does not
-block the finish: the closing summary says the run has no retro record and why. When `gaps` is not empty, one line of
-the closing summary says which token counts are null because of it. The report (`retro.mjs report`) is run by a person
+`byTicket` of `scripts/spawns.mjs <counters file>`, attached as they are; the counters file sits beside the ledger under
+its name (`<the ledger's name without .md>.counters.json`), and a continuation run uses the original ledger's, whose
+numbers are that whole ledger's: say so. With no counters file,
+or a non-zero exit, say this run has no spawn breakdown and why, never an estimate. Each ticket of the run has one row
+in the cross-run **retro record** (#156), which tick writes before the `wrap-up` by running `scripts/retro.mjs record`; you
+do not run it. Claude Code clears old transcripts from time to time, and fetched later the token counts may be gone. When
+the `wrap-up` has `meta.retro`, one line of the closing summary says so: an `exit` other than 0 means there is no retro
+record, and why (read `log`); `gaps` are the reasons some token counts are null. Without `meta.retro`, say nothing. The report (`retro.mjs report`) is run by a person
 later, not here. Standalone, after the output change
 the ledger's first line to `<!-- sorry-matt:run ended -->`; when composed by `have-it-all-done`, leave it for its
 hand-off.
@@ -201,6 +201,6 @@ names its conflicted files and the base SHA tried and is left for a human to mer
 deliverable for a human to merge, or its merge was sent per the `merge-gate.mjs` decision and reported; the delivered
 tickets of every merged aggregate PR are closed, and where the keyword does not apply the human-work list has the
 closing commands; with `meta.observations` the final output lists each ticket with observations and its status record,
-with the evaluation prompt, and no ticket was filed for them; `retro.mjs record` has run, and on a non-zero exit the closing summary says why; the output lists the reconciliation table, the authorization outcomes and the metrics (with the spawn
+with the evaluation prompt, and no ticket was filed for them; with `meta.retro` the closing summary says why; the output lists the reconciliation table, the authorization outcomes and the metrics (with the spawn
 breakdown or why there is none), and the lines that skipped the simplify pass, with their reasons in the self-answer
 log; standalone, the ledger's first line is the ended marker.

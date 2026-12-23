@@ -46,6 +46,9 @@ ledger 旁的 `<run>.state.json`，只經由腳本寫，不手改；schema 與�
    - **合票**（#205）：輸出的 `bundleCandidates` 是同一條線上、預計檔案重疊而連在一起的票。逐組依第 2 節「合票」
      的判準決定合不合、合哪幾張，寫進計畫檔的 `bundles`（每組一個票號陣列），重跑 `freeze.mjs`：不合格的組以 2
      結束並寫明原因，照它改。決定與理由記進自答清單，不問使用者。
+   - **驗收環境**：由 `have-it-all-done` 組合時照 ledger 第 2 欄的結果走。獨立執行時，照同層
+     `../have-it-all-done/SKILL.md` 步驟 2 的「驗收環境」查一次；缺而起不了的，把它那一題併進第 5 步的提問一起問，
+     沒回應的票標待裁決。
 5. **合併授權**：只在本 run 的 `integrate` 是 `ticket-pr` 時做（第 6 步要寫的 profile；沒另寫就是 `state.mjs`
    檔頭依 tracker 給的預設）。`ticket-pr` 下合併預設視為授權，授權在開局就拿到，不等到收官才被擋。
    - **讀設定**：讀權限設定 —— `~/.claude/settings.json`、repo 的 `.claude/settings.json` 與
@@ -56,7 +59,7 @@ ledger 旁的 `<run>.state.json`，只經由腳本寫，不手改；schema 與�
    - **沒涵蓋**：獨立執行時只問一次「本 run 凍結的這串票，每張票的 PR 審查過、CI 綠了，可以由我送出合併
      （`gh pr merge`，疊在 `gh stack` 裡的用 `gh stack merge`）嗎」，建議「可以」，附上 `ASKING.md` 第 5 節
      「以後都這樣」的權限規則片段，說明加進設定之後的 run 就不再問。這題照 `ASKING.md` 第 1 節的提問前置檢查，
-     並和凍結的其他問題（第 4 步基底 CI 那題）合成一次提問，一次問完。由 `have-it-all-done` 組合時不問：照
+     並和凍結的其他問題（第 4 步基底 CI 與驗收環境那兩題）合成一次提問，一次問完。由 `have-it-all-done` 組合時不問：照
      ledger 第 5 欄裁決點記下的結果走；第 5 欄沒有這題，就依「拒絕」處理，記進自答清單。
    - **同意**：算「使用者本 run 指示合併」（`ASKING.md` 第 5 節），記進 ledger 第 5 欄（題目、答案與時間）。
      **拒絕或沒回應**：也記進 ledger 第 5 欄；PR 照常開、照常疊，但合併一律留給人，不送合併指令。
@@ -74,7 +77,7 @@ ledger 旁的 `<run>.state.json`，只經由腳本寫，不手改；schema 與�
 
 完成判準：已選定且驗證 tracker 模式；每張初始票有發布出處、tracker 原生識別與 blocker map；被排除的票都有
 佔用來源與解除條件；每組 `bundleCandidates` 的合或不合都在自答清單上，合了的都已 `state.mjs bundle`；`base-ci` 的警告已有裁決點的選擇、使用者的答案或代答紀錄；`integrate` 是 `ticket-pr` 且權限設定沒涵蓋兩條合併
-指令時，ledger 第 5 欄有合併授權的結果（同意、拒絕或沒回應），獨立執行時凍結期間的提問合成了一次；`check freeze` 通過；獨立執行時
+指令時，ledger 第 5 欄有合併授權的結果（同意、拒絕或沒回應），獨立執行時凍結期間的提問合成了一次；沒有一張票帶著環境做不到的驗收進第 1 節；`check freeze` 通過；獨立執行時
 兩行 `budget:` 已依凍結票數寫定。
 
 ## 1. 用 tick 推進流水線
@@ -191,10 +194,11 @@ ledger 旁的 `<run>.state.json`，只經由腳本寫，不手改；schema 與�
 - **合票**：主票代表整組。派工檔的票面、驗收快照與比對輸出都是整組的，每項驗收標 `ticket`；tick 會等每張成員票的
   驗收快照與預計檔案都齊了才派票。
 - **審查方式**：審查前 tick 先發一個 exec，以 `prove-it` 的 `tier.mjs judge` 判**審查分級**（每次初審判一次，
-  複驗與 stuck 後的 retry 沿用同一個），再依流程設定 `review` 決定審查方式：`review: minimal` 一律走 minimal
-  審查；`review: full` 下 light 走 minimal 審查 —— 沿用它的報告檔、`--kind minimal` 記錄與新鮮度檢查，record
-  不帶計數，也沒有派送紀錄與時限 —— standard 與 full 走下面的 prove-it 審查，審查分級寫進派工檔，計數與派送紀錄
-  照下面兩項。你不自己判級。
+  複驗與 stuck 後的 retry 沿用同一個），再依流程設定 `review` 決定審查方式：預設的
+  `review: sensitive` 下，改動碰到敏感路徑、或判級輸出讀不到的票走 prove-it 審查，其餘（含只因行數多而判 full 的）走
+  minimal 審查；`review: full` 下 light 走 minimal 審查，standard 與 full 走 prove-it 審查；`review: minimal` 一律走
+  minimal 審查，不判級。minimal 審查有自己的報告檔、`--kind minimal` 記錄與新鮮度檢查，record 不帶計數，也沒有派送
+  紀錄與時限；prove-it 審查把審查分級寫進派工檔，計數與派送紀錄照下面兩項。你不自己判級。
 - **獨立審查**：tick 寫好值檔，由 `brief.mjs review` 產出審查主持 agent 的派工檔 —— 同層
   [`REVIEWER.md`](REVIEWER.md) 的固定規則接上這次的值（repo、tracker、票面檔、接續紀錄、驗收快照、比對輸出、
   固定點、ticket 分支、targeted checks 與它跑的 SHA、CI 覆蓋、審查分級，複驗時另含前次審查區塊）—— 再交給你一個前景 spawn。你照動作
@@ -219,10 +223,14 @@ ledger 旁的 `<run>.state.json`，只經由腳本寫，不手改；schema 與�
 ### 集中修正
 
 把審查區塊的位置交回保有 context 的原 agent，要它讀每則 finding 的 `summary`、`evidence` 與 `fix` 原文，一輪
-關上全部；主持人不轉述。`review: minimal` 時，以及 `review: full` 下審查分級 light 的票，走的是 minimal 審查，
+關上全部；主持人不轉述。`review: minimal` 時，以及其他設定下走 minimal 審查的票，
 沒有審查區塊：交回原 agent 的是 reviewer 報告檔
 （`tick/review/<ticket key>-<tag>.report.md`）的路徑，不是審查區塊的位置，它讀報告裡每則 finding 的原文。輪數上限由
 state 守。
+
+**複驗只擋該擋的。** 複驗時才冒出來的新問題，只有修正造成的，或命中驗收項、紅燈、資料遺失、外洩與安全的，才算
+finding。最後一次複驗已經沒有修正輪了：要好幾個不太可能的狀況剛好同時發生才碰得到的，只留紀錄，不擋這張票。判準寫在
+審查方的派工檔與 `prove-it` 第 7 節，你不改判。
 
 **硬護欄 —— 偶發紅燈一律查到根因。** 同一個 commit 上時紅時綠的測試當真實失敗處理：根因在測試寫法就修測試，
 在產品就修產品或登記缺陷票。重跑、放寬等待、加 retry、調大 timeout 都不算修好；修正輪內查不出根因就標卡住。
